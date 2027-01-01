@@ -3,7 +3,6 @@ job, covers and small formatting helpers."""
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -285,8 +284,8 @@ class MetadataForm:
 
 class JobWatch:
     """A small live view of one job (its event stream, followed from this server). `on_finish`
-    runs once when the job ends, with the job, or with None when it can't be followed (e.g. it
-    belongs to someone else: the organise job of an item is the uploader's)."""
+    runs once when the job ends, with the job, or with None when it can't be followed (it was
+    deleted, or isn't visible to this user)."""
 
     def __init__(
         self,
@@ -357,19 +356,5 @@ class JobWatch:
             self.card.clear()
             with self.card:
                 ui.label(self.what).classes("text-subtitle1")
-                ui.label("Progress isn't shown here: the job is someone else's.").classes(
-                    "text-caption"
-                )
+                ui.label("This job's progress can't be followed here.").classes("text-caption")
             await self._finish(None)
-
-
-async def poll_until(
-    check: Callable[[], Awaitable[bool]], *, every: float = 1.0, limit: float = 600
-) -> None:
-    """Call `check` until it says it is done (or `limit` seconds pass)."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + limit
-    while loop.time() < deadline:
-        if await check():
-            return
-        await asyncio.sleep(every)

@@ -39,7 +39,6 @@ from .widgets import (
     cover,
     guarded,
     people_text,
-    poll_until,
     writable,
 )
 
@@ -388,18 +387,12 @@ class ReviewView:
             else:
                 await self.organised(None)
 
-    async def organised(self, job: JobDetail | None) -> None:
-        async def check() -> bool:
-            item = await guarded(self.api.ingest_item(self.item.id))
-            if isinstance(item, ApiError):
-                return True
+    async def organised(self, _: JobDetail | None) -> None:
+        """The organise job (the approver's own, followed over its event stream) has ended:
+        show where the item is now."""
+        item = await guarded(self.api.ingest_item(self.item.id))
+        if not isinstance(item, ApiError):
             self.item = item
-            return item.status not in ("approved", "organizing")
-
-        if job is None:  # the job is the uploader's: watch the item instead
-            await poll_until(check)
-        else:
-            await check()
         with self.body:
             self.finished_view()
 

@@ -574,3 +574,24 @@ async def test_media_proxy_ranges_and_sessions(
     assert chunk.status_code == 404
     assert (await web.http_client.get(f"/transfer/ingest/{item_id}")).status_code == 404
     assert (await web.http_client.get(f"/media/ingest/{item_id}/cover")).status_code == 404
+
+
+async def test_approver_who_is_not_the_uploader_follows_the_organise_job(
+    web: User, library: Library, bob: EchoBookApi
+) -> None:
+    api, repo = library.admin, library.repo
+    await api.add_share(repo.id, username="bob", permission="write")
+    item_id = await send(bob, repo.id, [("left.epub", books.epub())])  # bob uploads
+    await wait_item(bob, item_id, "needs_review")
+    await sign_in(web)  # the administrator approves
+    await web.open(f"/review/{item_id}")
+    web.find(marker="approve").click()
+    await notified(web, "Approved")
+    item = await api.ingest_item(item_id)
+    assert item.job_id is not None
+    job = await api.job(item.job_id)  # the approver owns it, so the live feed works
+    assert job.owner_user_id == (await api.me()).id
+    await web.should_see(marker=f"job-watch-{item.job_id}", retries=100)
+    await web.should_see("Job details", retries=200)  # drawn from the job's own stream
+    await web.should_see(marker="open-book", retries=300)
+    await web.should_not_see("can't be followed")
