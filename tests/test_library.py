@@ -324,6 +324,185 @@ async def test_folder_of_mp3s_is_one_book(web: User, library: Library) -> None:
     assert (await library.admin.ingest_item(hobbit.id)).status == "rejected"
 
 
+async def uploading(api: EchoBookApi, count: int) -> list[IngestItemDetail]:
+    """Wait until `count` uploads are under way, and return them (oldest first)."""
+    for _ in range(200):
+        items = (await api.ingest_items(status="uploading")).items
+        if len(items) >= count:
+            return [await api.ingest_item(i.id) for i in items]
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"expected {count} uploads")
+
+
+# A synthetic copy of an author's "The Martian" folder: an ebook folder and an audiobook folder
+# with the same extras in both, plus macOS litter. Sizes are small; only the layout matters.
+MARTIAN = [
+    ("The Martian/Book 1 - The Martian/The Martian.epub", 500),
+    ("The Martian/Book 1 - The Martian/cover.jpg", 40),
+    ("The Martian/Book 1 - The Martian/desc.txt", 30),
+    ("The Martian/Book 1 - The Martian/book.opf", 20),
+    ("The Martian/Book 1 - The Martian/metadata.json", 12),
+    ("The Martian/The Martian/The Martian.m4b", 900),
+    ("The Martian/The Martian/cover.jpg", 40),
+    ("The Martian/The Martian/desc.txt", 31),
+    ("The Martian/The Martian/book.opf", 21),
+    ("The Martian/The Martian/reader.txt", 14),
+    ("The Martian/The Martian/The Martian.cue", 15),
+    ("The Martian/The Martian/metadata.json", 13),
+    ("The Martian/The Martian/._metadata.json", 4096),
+    ("The Martian/.DS_Store", 6148),
+    ("The Martian/The Martian/Icon\r", 0),
+]
+
+
+def offer(web: User, files: list[tuple[str, int]], selection: str = "1") -> None:
+    web.find(marker="upload-zone").trigger(
+        "eb-files",
+        [{"selection": selection, "files": [{"path": p, "size": n} for p, n in files]}],
+    )
+
+
+async def test_a_chosen_folder_is_grouped_into_its_books(web: User, library: Library) -> None:
+    await sign_in(web)
+    await web.open("/upload")
+    offer(web, MARTIAN)
+    await web.should_see("12 files")
+    await web.should_see("2 books")
+    await web.should_see("Left out (3)")
+    await notified(web, "Empty files can't be uploaded")
+    web.find(marker="left-out").click()
+    await web.should_see("The Martian/.DS_Store: hidden or system file")
+
+    # Combine the two proposed books, then split the result, then start again.
+    web.find(marker="select-0").click()
+    web.find(marker="select-1").click()
+    web.find(marker="combine").click()
+    await web.should_see("1 book")
+    web.find(marker="split-0").click()
+    await web.should_see("12 books")
+    offer(web, MARTIAN, "2")
+    await web.should_see("2 books")
+    # Remove one file from the audiobook.
+    web.find(marker="files-1").click()
+    web.find(marker="remove-file-9").click()  # reader.txt
+    await web.should_see("11 files")
+
+    web.find(marker="start-upload").click()
+    items = await uploading(library.admin, 2)
+    by_name = {i.name: [f.path for f in i.files] for i in items}
+    assert by_name == {
+        "Book 1 - The Martian": [p for p, _ in MARTIAN[0:5]],
+        "The Martian": [p for p, _ in MARTIAN[5:12] if not p.endswith("reader.txt")],
+    }
+
+
+async def test_a_file_that_fails_shows_retry_and_remove(web: User, library: Library) -> None:
+    api = library.admin
+    data = books.epub()
+    await sign_in(web)
+    await web.open("/upload")
+    files = [("Book/book.epub", len(data)), ("Book/cover.jpg", 30), ("Book/desc.txt", 20)]
+    offer(web, files)
+    await web.should_see("1 book")
+    web.find(marker="start-upload").click()
+    (item,) = await uploading(api, 1)
+    await web.should_see(marker=f"upload-{item.id}")
+    zone = web.find(marker="upload-zone")
+    failure = "can't read the file (NotReadableError)"
+    zone.trigger(
+        "eb-upload",
+        [{"item": str(item.id), "state": "file-error", "position": 1, "message": failure}],
+    )
+    zone.trigger("eb-upload", [{"item": str(item.id), "state": "incomplete", "failed": 1}])
+    await web.should_see("Not sent: Can't read the file (NotReadableError)")
+    await web.should_see("1 file couldn't be sent")
+    await web.should_see(marker=f"retry-{item.id}-1")
+
+    # Remove starts the book again without that file.
+    web.find(marker=f"remove-{item.id}-1").click()
+    await web.should_see("Leave Book/cover.jpg out of Book?")
+    web.find("Remove file").click()
+    for _ in range(200):
+        if (await api.ingest_item(item.id)).status == "rejected":
+            break
+        await asyncio.sleep(0.05)
+    (again,) = await uploading(api, 1)
+    assert again.id != item.id
+    assert [f.path for f in again.files] == ["Book/book.epub", "Book/desc.txt"]
+    await web.should_see(marker=f"upload-{again.id}")
+
+
+async def test_the_browser_finishes_an_upload_itself(web: User, library: Library) -> None:
+    data = books.epub()
+    await sign_in(web)
+    await web.open("/upload")
+    offer(web, [("Left Hand.epub", len(data))])
+    web.find(marker="start-upload").click()
+    (item,) = await uploading(library.admin, 1)
+    await web.should_see(marker=f"upload-{item.id}")
+    http = web.http_client
+    header = {"X-EchoBook-Upload": "1"}
+    sent = await http.put(
+        f"/transfer/ingest/{item.id}/files/0?offset=0", content=data, headers=header
+    )
+    assert sent.status_code == 200
+    url = f"/transfer/ingest/{item.id}/complete"
+    assert (await http.post(url)).status_code == 403  # not from the upload page
+    done = await http.post(url, headers=header)
+    assert done.status_code == 200 and done.json()["status"] == "identifying"
+    assert done.json()["job_id"]
+    again = await http.post(url, headers=header)  # finishing twice is harmless
+    assert again.status_code == 200
+    web.find(marker="upload-zone").trigger(
+        "eb-upload", [{"item": str(item.id), "state": "completed"}]
+    )
+    await web.should_see("Ready for review.", retries=300)
+
+
+async def test_finishing_refused_offers_try_again(web: User, library: Library) -> None:
+    await sign_in(web)
+    await web.open("/upload")
+    offer(web, [("a.epub", 100)])
+    web.find(marker="start-upload").click()
+    (item,) = await uploading(library.admin, 1)
+    # Nothing was sent, so the server refuses to finish.
+    refused = await web.http_client.post(
+        f"/transfer/ingest/{item.id}/complete", headers={"X-EchoBook-Upload": "1"}
+    )
+    assert refused.status_code == 409 and "0 of its 100 bytes" in refused.json()["detail"]
+    web.find(marker="upload-zone").trigger(
+        "eb-upload",
+        [
+            {
+                "item": str(item.id),
+                "state": "error",
+                "stage": "complete",
+                "status": 409,
+                "message": refused.json()["detail"],
+            }
+        ],
+    )
+    await web.should_see("0 of its 100 bytes")
+    await web.should_see(marker=f"complete-{item.id}")
+
+
+async def test_the_page_finishes_uploads_that_have_every_byte(web: User, library: Library) -> None:
+    api = library.admin
+    data = books.epub()
+    whole = await api.create_upload(library.repo.id, "Whole", [("whole.epub", len(data))])
+    await api.put_chunk(whole.id, 0, 0, data)
+    part = await api.create_upload(library.repo.id, "Part", [("part.epub", len(data))])
+    await api.put_chunk(part.id, 0, 0, data[:100])
+    await sign_in(web)
+    await web.open("/upload")
+    await web.should_see(marker=f"upload-{whole.id}")
+    await web.should_see("Ready for review.", retries=300)
+    assert (await api.ingest_item(whole.id)).status == "needs_review"
+    # The one still missing bytes waits to be resumed.
+    await web.should_see(marker=f"unfinished-{part.id}")
+    assert (await api.ingest_item(part.id)).status == "uploading"
+
+
 # -- review pages ------------------------------------------------------------------------------
 
 
