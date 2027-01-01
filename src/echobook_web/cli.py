@@ -10,6 +10,8 @@ from .ui import register
 
 log = logging.getLogger("echobook_web")
 
+RECONNECT_TIMEOUT = 60.0  # seconds; NiceGUI's default is 3
+
 
 def storage_secret(settings: Settings) -> str:
     if settings.storage_secret is not None and settings.storage_secret.get_secret_value():
@@ -33,6 +35,10 @@ def main() -> None:
         dark=None,  # follow the browser's light or dark preference
         reload=False,
         show=False,
+        # Long uploads keep the browser busy; a page that loses its connection for a while
+        # (a laptop lid, a flaky network) keeps its state this long. The browser finishes
+        # uploads itself in any case (see static/upload.js).
+        reconnect_timeout=RECONNECT_TIMEOUT,
     )
 
 

@@ -22,7 +22,8 @@ Never put secrets, tokens, personal data or anyone's library contents in issues,
 
 - Set up: `uv sync`. Run: `uv run echobook-web` (needs a server at `ECHOBOOK_WEB_API_URL`).
 - Before every commit, all of these must pass:
-  `uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest`.
+  `uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest`, and, if you
+  touched `static/*.js`, `node --test tests/js/*.test.mjs` (Node's built-in runner, no packages).
 
 ## Rules
 

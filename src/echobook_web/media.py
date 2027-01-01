@@ -11,7 +11,9 @@ A browser without a signed-in session gets 401; a book the session's user can't 
 - `GET /media/books/{id}/cover` and `GET /media/ingest/{id}/cover` stream covers.
 - `GET /transfer/ingest/{id}` says how much of each file has arrived (to resume an upload), and
   `PUT /transfer/ingest/{id}/files/{position}?offset=N` streams one chunk from the browser on to
-  the API as it arrives.
+  the API as it arrives. `POST /transfer/ingest/{id}/complete` finishes the upload once every
+  byte is in. Both writes need the `X-EchoBook-Upload: 1` header, which a cross-site form can't
+  send.
 
 What comes back is re-labelled here rather than trusted: only known book, audio and image types
 keep their type (never HTML or SVG), everything else is `application/octet-stream`; only audio
@@ -273,3 +275,22 @@ def register(settings: Settings) -> None:
             except ApiError as exc:
                 return _api_error(exc)
         return JSONResponse(row.model_dump(mode="json"), headers=safety_headers())
+
+    @app.post("/transfer/ingest/{item_id}/complete", include_in_schema=False)
+    async def upload_complete(item_id: uuid.UUID, request: Request) -> Response:
+        """Say every byte is in. The browser calls this itself once it has sent the last chunk,
+        so an upload finishes even if the page's own connection to this server has dropped."""
+        if request.headers.get(UPLOAD_HEADER) != "1":
+            return _error(403, "uploads come only from EchoBook's upload page")
+        api = signed_in(request)
+        if isinstance(api, Response):
+            return api
+        async with api:
+            try:
+                item = await api.complete_upload(item_id)
+            except ApiError as exc:
+                return _api_error(exc)
+        return JSONResponse(
+            {"status": item.status, "job_id": str(item.job_id) if item.job_id else None},
+            headers={**safety_headers(), "Cache-Control": "no-store"},
+        )
