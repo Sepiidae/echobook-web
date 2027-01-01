@@ -37,7 +37,8 @@ Never put secrets, tokens, personal data or anyone's library contents in issues,
   only signal.
 - **No feature gates** here. Gating lives only in the native clients.
 - Uploads must be resumable (tus) and must show progress. Never load a whole file into memory.
-- Only use dependencies under permissive licences (MIT, BSD, Apache-2.0, ISC).
+- Only use dependencies under permissive licences (MIT, BSD, Apache-2.0, ISC, PSF). MPL-2.0 is also
+  accepted for dependencies used unmodified (certifi, via httpx), decided by the maintainer on 2027-01-01.
 
 ## Git, CI and releases
 
