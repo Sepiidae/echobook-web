@@ -32,6 +32,7 @@ NAV = [
     ("Organizations", "groups", "/orgs", False),
     ("Storage", "cloud", "/storage", False),
     ("Sharing", "share", "/sharing", False),
+    ("Jobs", "work_history", "/jobs", False),
     ("Users", "manage_accounts", "/admin/users", True),
     ("Storage locations", "dns", "/admin/storage", True),
 ]

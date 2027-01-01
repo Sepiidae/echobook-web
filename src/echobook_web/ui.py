@@ -8,6 +8,7 @@ from nicegui import ui
 from .api import ApiError
 from .config import Settings
 from .pages import account, auth, orgs, repos, storage, users
+from .pages.jobs import register as register_jobs
 from .shell import Page, shell
 
 PageFunction = Callable[[], Awaitable[RedirectResponse | None]]
@@ -30,6 +31,7 @@ def register(settings: Settings) -> None:
     auth.register(settings)
     for module in (account, users, orgs, storage, repos):
         module.register(settings)
+    register_jobs(settings)
 
     @ui.page("/")
     async def library() -> RedirectResponse | None:

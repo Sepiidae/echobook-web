@@ -1,19 +1,31 @@
 """A real echobook-server, started in-process with uvicorn on a free port for each test, with its
-data (SQLite database, keys, the default library) in a temporary directory."""
+data (SQLite database, keys, the default library) in a temporary directory.
 
+There are no public job kinds yet, so the server gets test ones (see `registry`), run by its own
+in-process worker. `enqueue` queues jobs straight into its database, as a feature would."""
+
+import asyncio
 import os
 import socket
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
 import uvicorn
 from echobook_server.app import create_app
 from echobook_server.config import Settings as ServerSettings
+from echobook_server.db import make_engine, make_sessionmaker
+from echobook_server.jobs import JobContext, Registry, TaskHandle, default_registry
+from echobook_server.services import jobs as job_service
+from fastapi import FastAPI
 from nicegui import core, ui
+from nicegui.client import Client
 from nicegui.testing.general import nicegui_reset_globals, prepare_simulation
 from nicegui.testing.user import User
 
@@ -32,15 +44,72 @@ def _free_port() -> int:
         return port
 
 
+# Jobs of this kind stay queued: no worker knows it, so tests can control them at leisure.
+IDLE_KIND = "test.idle"
+
+
+async def _steps(ctx: JobContext) -> dict[str, Any]:
+    """A few short tasks, with progress on the way."""
+    n = int(ctx.params.get("n", 3))
+    pause = float(ctx.params.get("sleep", 0.2))
+    await ctx.plan([(f"t{i}", f"Step {i + 1}") for i in range(n)])
+    for i in range(n):
+
+        async def step(task: TaskHandle) -> None:
+            await asyncio.sleep(pause)
+            await task.progress(50, "half way")
+            await asyncio.sleep(pause)
+
+        await ctx.run_task(f"t{i}", step, label=f"Step {i + 1}")
+    return {"steps": n}
+
+
+async def _hold(ctx: JobContext) -> None:
+    """Runs until it is cancelled or paused (or a minute passes)."""
+    for tick in range(1200):
+        await ctx.checkpoint()
+        await ctx.progress(min(tick, 99), f"tick {tick}")
+        await asyncio.sleep(0.05)
+
+
+def registry() -> Registry:
+    """The server's job kinds, plus the test ones."""
+    kinds = Registry()
+    for name in default_registry.names():
+        kind = default_registry.get(name)
+        assert kind is not None
+        kinds.register(name, kind.handler, concurrency=kind.concurrency)
+    kinds.register("test.steps", _steps, concurrency=2)
+    kinds.register("test.hold", _hold, concurrency=2)
+    return kinds
+
+
+@dataclass
+class Server:
+    url: str
+    app: FastAPI
+    settings: ServerSettings
+
+    @property
+    def event_streams(self) -> int:
+        """Job event streams the server has open."""
+        count: int = self.app.state.event_streams
+        return count
+
+
 @pytest.fixture
-def server_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
     data_dir = tmp_path / "server"
     monkeypatch.setenv("ECHOBOOK_DATA_DIR", str(data_dir))
-    settings = ServerSettings(data_dir=data_dir, _env_file=None)  # type: ignore[call-arg]
-    port = _free_port()
-    config = uvicorn.Config(
-        create_app(settings), host="127.0.0.1", port=port, log_level="warning", lifespan="on"
+    settings = ServerSettings(  # type: ignore[call-arg]
+        data_dir=data_dir,
+        job_poll_seconds=0.05,
+        job_events_poll_seconds=0.05,
+        _env_file=None,
     )
+    app = create_app(settings, registry())
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -49,9 +118,34 @@ def server_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]
         if not thread.is_alive() or time.monotonic() > deadline:
             raise RuntimeError("echobook-server didn't start")
         time.sleep(0.02)
-    yield f"http://127.0.0.1:{port}"
+    yield Server(f"http://127.0.0.1:{port}", app, settings)
     server.should_exit = True
     thread.join(timeout=10)
+
+
+@pytest.fixture
+def server_url(server: Server) -> str:
+    return server.url
+
+
+type Enqueue = Callable[..., Awaitable[uuid.UUID]]
+
+
+@pytest.fixture
+async def enqueue(server: Server) -> AsyncIterator[Enqueue]:
+    """`await enqueue(owner_id, kind, **params)` queues a job and returns its id. The server has
+    its own event loop, so this uses its own connection to the server's database."""
+    engine = make_engine(server.settings.resolved_database_url())
+    maker = make_sessionmaker(engine)
+
+    async def add(owner: uuid.UUID, kind: str = "test.steps", **params: Any) -> uuid.UUID:
+        async with maker() as session:
+            job = await job_service.enqueue(session, kind, owner, params)
+            await session.commit()
+            return job.id
+
+    yield add
+    await engine.dispose()
 
 
 @pytest.fixture
@@ -73,18 +167,31 @@ async def admin(server_url: str) -> AsyncIterator[EchoBookApi]:
 pytest_plugins = ["nicegui.testing.user_plugin"]
 
 
+def disconnect_all() -> None:
+    """As if every browser tab went away."""
+    for client in list(Client.instances.values()):
+        for socket_id in list(client._socket_to_document_id):
+            client.handle_disconnect(socket_id)
+
+
 @pytest.fixture
-async def web(server_url: str) -> AsyncIterator[User]:
-    """A simulated browser on the web client, which talks to the real server."""
+async def web(server: Server) -> AsyncIterator[User]:
+    """A simulated browser on the web client, which talks to the real server. Afterwards the
+    browser disconnects, and every event stream its pages opened must close."""
     with nicegui_reset_globals():
         os.environ["NICEGUI_USER_SIMULATION"] = "true"
         try:
             prepare_simulation()
-            register(WebSettings(api_url=server_url, _env_file=None))  # type: ignore[call-arg]
+            register(WebSettings(api_url=server.url, _env_file=None))  # type: ignore[call-arg]
             ui.run(storage_secret="test-only secret")
             async with core.app.router.lifespan_context(core.app):
                 transport = httpx2.ASGITransport(core.app)
                 async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:
                     yield User(http)
+                disconnect_all()
+                deadline = time.monotonic() + 5
+                while server.event_streams and time.monotonic() < deadline:
+                    await asyncio.sleep(0.05)
+                assert server.event_streams == 0, "a page left an event stream open"
         finally:
             os.environ.pop("NICEGUI_USER_SIMULATION", None)

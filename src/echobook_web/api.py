@@ -14,10 +14,11 @@ import contextlib
 import time
 import uuid
 import weakref
-from collections.abc import MutableMapping
+from collections.abc import AsyncGenerator, AsyncIterator, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Protocol, TypeVar
+from urllib.parse import urlencode
 
 import httpx
 from pydantic import BaseModel, TypeAdapter
@@ -28,6 +29,8 @@ SUPPORTED_API = 1
 PREFIX = "/api/v1"
 # Refresh this long before the access token expires, so a request doesn't race the expiry.
 EXPIRY_MARGIN = 30.0
+# Event streams send a keepalive every 15 seconds: give up on one that has been silent far longer.
+STREAM_TIMEOUT = httpx.Timeout(15.0, read=60.0)
 
 Role = Literal["owner", "admin", "member"]
 Permission = Literal["read", "write", "manage"]
@@ -208,6 +211,118 @@ class Grant(BaseModel):
     quota_bytes: int | None
     used_bytes: int
     created_at: datetime
+
+
+JobStatus = Literal[
+    "queued", "running", "paused", "waiting_for_user", "done", "failed", "cancelled"
+]
+FINISHED_JOB: frozenset[JobStatus] = frozenset({"done", "failed", "cancelled"})
+# Who may set which priority (server rules): owners may only move their own job back, within
+# -100..0 and never above where it is now; administrators may order the whole queue.
+OWNER_PRIORITY = (-100, 0)
+ADMIN_PRIORITY = (-1000, 1000)
+
+
+class Job(BaseModel):
+    id: uuid.UUID
+    kind: str
+    owner_user_id: uuid.UUID
+    repo_id: uuid.UUID | None
+    status: JobStatus
+    # What the user asked a running job to do; it happens at the job's next checkpoint.
+    requested: Literal["cancel", "pause"] | None
+    progress: int
+    eta_at: datetime | None
+    message: str
+    priority: int  # higher runs first, then the oldest
+    attempts: int
+    max_attempts: int
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+    @property
+    def finished(self) -> bool:
+        return self.status in FINISHED_JOB
+
+    @property
+    def can_cancel(self) -> bool:
+        if self.status == "running":
+            return self.requested != "cancel"
+        return self.status in ("queued", "paused", "waiting_for_user")
+
+    @property
+    def can_pause(self) -> bool:
+        return self.status == "queued" or (self.status == "running" and self.requested is None)
+
+    @property
+    def can_resume(self) -> bool:
+        return self.status in ("paused", "waiting_for_user") or (
+            self.status == "running" and self.requested == "pause"
+        )
+
+    @property
+    def can_retry(self) -> bool:
+        return self.status in ("failed", "cancelled")
+
+    def priority_range(self, is_admin: bool) -> tuple[int, int] | None:
+        """The priorities this user may give the job, or None if they can't reorder it."""
+        if self.finished:
+            return None
+        if is_admin:
+            return ADMIN_PRIORITY
+        low, high = OWNER_PRIORITY
+        high = min(high, self.priority)
+        return (low, high) if low <= high and not (low == high == self.priority) else None
+
+
+class JobTask(BaseModel):
+    id: uuid.UUID
+    key: str
+    label: str
+    position: int
+    status: Literal["pending", "running", "done", "failed"]
+    progress: int
+    message: str
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class JobDetail(Job):
+    result: dict[str, Any] | None
+    tasks: list[JobTask]
+
+
+@dataclass(frozen=True)
+class ServerEvent:
+    """One Server-Sent Event. `open` is not sent by the server: the client yields it once the
+    stream is connected, so the caller knows when to (re)read whatever the stream doesn't
+    replay."""
+
+    event: str
+    data: str = ""
+    id: str | None = None
+
+
+async def parse_sse(lines: AsyncIterator[str]) -> AsyncIterator[ServerEvent]:
+    """Server-Sent Events from a stream of lines (comments and `retry:` are skipped)."""
+    event, data, event_id = "message", list[str](), None
+    async for line in lines:
+        if line == "":
+            if data:
+                yield ServerEvent(event, "\n".join(data), event_id)
+            event, data = "message", []
+            continue
+        if line.startswith(":"):
+            continue
+        field, _, value = line.partition(":")
+        value = value.removeprefix(" ")
+        if field == "event":
+            event = value
+        elif field == "data":
+            data.append(value)
+        elif field == "id":
+            event_id = value
 
 
 class Repo(BaseModel):
@@ -426,6 +541,37 @@ class EchoBookApi:
 
     async def _send_json(self, method: str, path: str, body: Any, model: type[M]) -> M:
         return model.model_validate((await self._request(method, path, body)).json())
+
+    async def events(self, path: str) -> AsyncGenerator[ServerEvent, None]:
+        """Follow a Server-Sent Events stream, with the access token refreshed like any other
+        request (before it runs out, and once more on a 401). Yields `ServerEvent("open")` once
+        connected, then the server's events until it ends the stream. Close the generator (or
+        cancel the task iterating it) to close the connection."""
+        token = (await self._current()).access_token
+        for attempt in range(2):
+            headers = {"Authorization": f"Bearer {token}", "Accept": "text/event-stream"}
+            try:
+                async with self._client.stream(
+                    "GET", PREFIX + path, headers=headers, timeout=STREAM_TIMEOUT
+                ) as response:
+                    if response.status_code == 401 and attempt == 0:
+                        await response.aclose()
+                        token = (await self._refresh(stale=token)).access_token
+                        continue
+                    if response.is_error:
+                        await response.aread()
+                        if response.status_code == 401:
+                            self.tokens.set(None)
+                            raise SignInRequired(401, _detail(response))
+                        raise ApiError.from_response(response)
+                    yield ServerEvent("open")
+                    async for event in parse_sse(response.aiter_lines()):
+                        yield event
+                    return
+            except httpx.TimeoutException:
+                raise ApiError(0, "the server stopped sending updates") from None
+            except httpx.TransportError:
+                raise ApiError(0, "can't reach the server") from None
 
     def _store(self, tokens: Tokens) -> None:
         self.tokens.set(StoredTokens.issued(tokens))
@@ -688,6 +834,62 @@ class EchoBookApi:
 
     async def remove_grant(self, location_id: uuid.UUID, grant_id: uuid.UUID) -> None:
         await self._request("DELETE", f"/storage/{location_id}/grants/{grant_id}")
+
+    # -- jobs ----------------------------------------------------------------------------------
+
+    async def jobs(
+        self,
+        *,
+        everyone: bool = False,
+        status: JobStatus | None = None,
+        kind: str | None = None,
+        limit: int = 100,
+        before: uuid.UUID | None = None,
+    ) -> list[Job]:
+        """Your jobs, newest first; administrators can ask for every user's (`everyone`). For
+        the next page, pass the last id you got as `before`."""
+        query = _body(
+            all="true" if everyone else None,
+            status=status,
+            kind=kind,
+            limit=limit,
+            before=str(before) if before else None,
+        )
+        return await self._list(f"/jobs?{urlencode(query)}", Job)
+
+    async def job(self, job_id: uuid.UUID) -> JobDetail:
+        return await self._get(f"/jobs/{job_id}", JobDetail)
+
+    async def cancel_job(self, job_id: uuid.UUID) -> JobDetail:
+        """Cancel a job; a running one stops at its next checkpoint (`requested` says so)."""
+        return await self._send_json("POST", f"/jobs/{job_id}/cancel", None, JobDetail)
+
+    async def pause_job(self, job_id: uuid.UUID) -> JobDetail:
+        """Hold a queued job, or pause a running one at its next checkpoint."""
+        return await self._send_json("POST", f"/jobs/{job_id}/pause", None, JobDetail)
+
+    async def resume_job(self, job_id: uuid.UUID) -> JobDetail:
+        """Queue a paused or waiting job again, or withdraw a pause that hasn't happened yet."""
+        return await self._send_json("POST", f"/jobs/{job_id}/resume", None, JobDetail)
+
+    async def retry_job(self, job_id: uuid.UUID) -> JobDetail:
+        """Queue a failed or cancelled job again. Tasks that finished aren't done again."""
+        return await self._send_json("POST", f"/jobs/{job_id}/retry", None, JobDetail)
+
+    async def reorder_job(self, job_id: uuid.UUID, priority: int) -> JobDetail:
+        """Set a job's priority (higher runs first). See `Job.priority_range` for the rules."""
+        body = {"priority": priority}
+        return await self._send_json("POST", f"/jobs/{job_id}/reorder", body, JobDetail)
+
+    def job_events(self, everyone: bool = False) -> AsyncGenerator[ServerEvent, None]:
+        """Changes to your jobs (or every job) from the moment of connecting: read the list
+        after the `open` event. `job` events carry a `Job`."""
+        return self.events("/jobs/events" + ("?all=true" if everyone else ""))
+
+    def job_detail_events(self, job_id: uuid.UUID) -> AsyncGenerator[ServerEvent, None]:
+        """One job's current state at once, then every change. `job` events carry a
+        `JobDetail`; `gone` means it no longer exists (or is no longer yours)."""
+        return self.events(f"/jobs/{job_id}/events")
 
     # -- repos ---------------------------------------------------------------------------------
 
