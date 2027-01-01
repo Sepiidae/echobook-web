@@ -41,3 +41,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+
+[tool.ruff.lint.per-file-ignores]
+# WordPress post templates: long HTML lines are clearer unwrapped.
+"packaging/wordpress/*.py" = ["E501"]

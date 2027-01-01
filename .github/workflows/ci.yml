@@ -34,6 +34,8 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run mypy
       - run: uv run pytest -q
+      - name: Release announcement renders
+        run: python3 packaging/wordpress/announce.py v0.0.0 --product "EchoBook Web" --slug "echobook-web" --blurb test --dry-run > /dev/null
 
   audit:
     name: Dependency audit
