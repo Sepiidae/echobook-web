@@ -86,3 +86,11 @@ jobs:
             --blurb "EchoBook is a free, open-source, self-hosted library for ebooks and audiobooks. The web client is where you upload books, review metadata, share libraries and run the server." \
             --docker "ghcr.io/sepiidae/echobook-web" \
             || echo "::warning::the website announcement failed; post it with packaging/wordpress/announce.py"
+
+  # Deploy the new version to the maintainer's home cluster (no-op without the 'home' secrets).
+  deploy-home:
+    needs: [version, release]
+    uses: Sepiidae/echobook/.github/workflows/deploy-home.yml@main
+    with:
+      web_tag: ${{ needs.version.outputs.version }}
+    secrets: inherit
