@@ -17,6 +17,14 @@ ECHOBOOK_WEB_API_URL=http://127.0.0.1:8080 uv run echobook-web   # http://127.0.
 uv run pytest
 ```
 
+## Release announcements
+
+Each release is announced on [sepiidae.com](https://www.sepiidae.com) (Software category) by the
+release workflow, using `packaging/wordpress/announce.py` (the same file in echobook-server,
+echobook-web and echobook-clients). It needs the Actions variables `WP_URL` and `WP_USER` and the
+secret `WP_APP_PASSWORD` (an application password for that WordPress user). If they're missing or
+the site is down, the release still succeeds with a warning. Preview a post with `--dry-run`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
