@@ -52,7 +52,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.uv.sources]
-echobook-server = { git = "https://github.com/Sepiidae/echobook-server", rev = "main" }
+echobook-server = { git = "https://github.com/Sepiidae/echobook-server", branch = "m2-ingest" }
 
 [tool.ruff.lint.per-file-ignores]
 # WordPress post templates: long HTML lines are clearer unwrapped.

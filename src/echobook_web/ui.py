@@ -5,9 +5,12 @@ from collections.abc import Awaitable, Callable
 from fastapi.responses import RedirectResponse
 from nicegui import ui
 
+# Ingest and library (M2).
+from . import media
 from .api import ApiError
 from .config import Settings
-from .pages import account, auth, orgs, repos, storage, users
+from .pages import account, auth, orgs, repos, review, storage, upload, users
+from .pages import library as library_pages
 from .pages.jobs import register as register_jobs
 from .shell import Page, shell
 
@@ -32,6 +35,10 @@ def register(settings: Settings) -> None:
     for module in (account, users, orgs, storage, repos):
         module.register(settings)
     register_jobs(settings)
+    # Ingest and library (M2).
+    media.register(settings)
+    for module in (upload, review, library_pages):
+        module.register(settings)
 
     @ui.page("/")
     async def library() -> RedirectResponse | None:
@@ -46,14 +53,10 @@ def register(settings: Settings) -> None:
             status.text = f"Server {info.version}" + ("" if info.compatible else " (update needed)")
         except ApiError as exc:
             status.text = f"Server unreachable: {exc.message}"
+        await library_pages.repo_index(page.api)  # M2
         return None
 
     pages = {
-        "/upload": (
-            "Upload",
-            "Drop ebooks and audiobooks here (EPUB, PDF, MOBI, AZW3, CBZ, M4B, MP3…).",
-        ),
-        "/review": ("Review", "Check and approve extracted metadata and covers."),
         "/sharing": ("Sharing", "Share repositories with people, groups and devices (DLNA, OPDS)."),
     }
     for path, (title, text) in pages.items():
