@@ -13,9 +13,24 @@ storage, sharing, users, groups and backups. It talks to
 
 ```sh
 uv sync
-ECHOBOOK_WEB_API_URL=http://127.0.0.1:8080 uv run echobook-web   # http://127.0.0.1:8081
-uv run pytest
+export ECHOBOOK_WEB_API_URL=http://127.0.0.1:8080
+export ECHOBOOK_WEB_STORAGE_SECRET="$(openssl rand -base64 32)"   # keep it, see below
+uv run echobook-web   # http://127.0.0.1:8081
 ```
+
+The first visit to a new server shows first-run setup, which creates the administrator.
+
+**Sessions.** The browser gets only a signed cookie holding a random id. The API's access and
+refresh tokens stay on the web server, in NiceGUI's per-user storage (`NICEGUI_STORAGE_PATH`,
+`.nicegui/` by default; set `NICEGUI_REDIS_URL` to share it between replicas). Protect that folder
+like a password file. `ECHOBOOK_WEB_STORAGE_SECRET` signs the cookie: without it a random secret is
+made at each start and everyone has to sign in again after a restart.
+
+## Tests
+
+`uv run pytest` starts a real echobook-server (a dev dependency, from its `main` branch) in-process
+on a free port with a temporary data directory, and tests the API client and the pages (NiceGUI's
+simulated browser) against it. `uv lock --upgrade-package echobook-server` picks up a newer server.
 
 ## Release announcements
 

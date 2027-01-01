@@ -9,9 +9,12 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 FROM python:${PYTHON}-slim-bookworm
-RUN useradd --system --uid 10001 echobook
+RUN useradd --system --uid 10001 echobook \
+    && mkdir -p /var/lib/echobook-web && chown echobook /var/lib/echobook-web
 COPY --from=build /app /app
-ENV PATH=/app/.venv/bin:$PATH ECHOBOOK_WEB_HOST=0.0.0.0 ECHOBOOK_WEB_PORT=8081
+# Per-user session storage (it holds API tokens): mount a volume here to keep sessions.
+ENV PATH=/app/.venv/bin:$PATH ECHOBOOK_WEB_HOST=0.0.0.0 ECHOBOOK_WEB_PORT=8081 \
+    NICEGUI_STORAGE_PATH=/var/lib/echobook-web
 USER echobook
 EXPOSE 8081
 ENTRYPOINT ["echobook-web"]
