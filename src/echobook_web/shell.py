@@ -8,6 +8,7 @@ never sent to the browser.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -210,7 +211,13 @@ class Page:
     me: User
 
 
-def frame(title: str, me: User | None = None, api: EchoBookApi | None = None) -> None:
+def frame(
+    title: str,
+    me: User | None = None,
+    api: EchoBookApi | None = None,
+    badges: dict[str, int] | None = None,
+) -> None:
+    """The header and drawer. `badges` puts a count on drawer entries (by target)."""
     ui.colors(**THEME)
     ui.page_title(f"{title} · EchoBook")
     drawer = ui.left_drawer(value=True).props("bordered")
@@ -222,6 +229,12 @@ def frame(title: str, me: User | None = None, api: EchoBookApi | None = None) ->
                 with ui.item_section().props("avatar"):
                     ui.icon(icon).props('aria-hidden="true"')
                 ui.item_section(label)
+                count = (badges or {}).get(target)
+                if count:
+                    with ui.item_section().props("side"):
+                        ui.badge(str(count), color="primary").props(
+                            f'aria-label="{count} waiting"'
+                        ).mark(f"badge-{target}")
     with ui.header().classes("items-center"):
         icon_button("menu", "Menu", drawer.toggle, color="white")
         ui.label("EchoBook").classes("text-h6")
@@ -266,5 +279,14 @@ async def shell(settings: Settings, title: str) -> Page | RedirectResponse | Non
             ui.label(exc.message)
             ui.button("Try again", on_click=lambda: ui.navigate.reload())
         return None
-    frame(title, me, api)
+    frame(title, me, api, await _badges(api))
     return Page(api, me)
+
+
+async def _badges(api: EchoBookApi) -> dict[str, int]:
+    """Counts for the drawer: uploads waiting for review. One small request; left out if it
+    fails."""
+    badges: dict[str, int] = {}
+    with contextlib.suppress(ApiError):
+        badges["/review"] = (await api.ingest_items(status="needs_review", limit=1)).total
+    return badges

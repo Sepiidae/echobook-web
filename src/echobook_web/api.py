@@ -961,3 +961,415 @@ class EchoBookApi:
 
     async def remove_share(self, repo_id: uuid.UUID, share_id: uuid.UUID) -> None:
         await self._request("DELETE", f"/repos/{repo_id}/shares/{share_id}")
+
+    # -- ingest: upload and review (M2) --------------------------------------------------------
+
+    async def create_upload(
+        self, repo_id: uuid.UUID, name: str, files: list[tuple[str, int]]
+    ) -> IngestItemDetail:
+        """Start uploading one book (a file, or every file of a folder). 413: too large for the
+        server, or over the quota left for the repo."""
+        body = {
+            "repo_id": str(repo_id),
+            "name": name,
+            "files": [{"path": path, "size": size} for path, size in files],
+        }
+        response = await self._request("POST", "/ingest", body)
+        return IngestItemDetail.model_validate(response.json())
+
+    async def put_chunk(
+        self,
+        item_id: uuid.UUID,
+        position: int,
+        offset: int,
+        content: AsyncIterator[bytes] | bytes,
+        length: int | None = None,
+    ) -> IngestFile:
+        """Send bytes of one file from `offset`, streamed through without being held. A wrong
+        offset raises `UploadConflict` with the right one. The body can't be sent twice, so on
+        a 401 the tokens are refreshed and the caller sends the chunk again."""
+        token = (await self._current()).access_token
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/octet-stream"}
+        if length is not None:
+            headers["Content-Length"] = str(length)
+        path = f"{PREFIX}/ingest/{item_id}/files/{position}?offset={offset}"
+        try:
+            response = await self._client.put(path, content=content, headers=headers)
+        except httpx.TimeoutException:
+            raise ApiError(0, "the server didn't answer in time") from None
+        except httpx.TransportError:
+            raise ApiError(0, "can't reach the server") from None
+        if response.status_code == 401:
+            await self._refresh(stale=token)
+            raise ApiError(0, "the sign-in was renewed: send the chunk again")
+        if response.status_code == 409 and response.headers.get("Upload-Offset", "").isdigit():
+            raise UploadConflict(_detail(response), int(response.headers["Upload-Offset"]))
+        if response.is_error:
+            raise ApiError.from_response(response)
+        return IngestFile.model_validate(response.json())
+
+    async def complete_upload(self, item_id: uuid.UUID) -> IngestItemDetail:
+        """Every byte is there: the identify job starts (`job_id`)."""
+        response = await self._request("POST", f"/ingest/{item_id}/complete")
+        return IngestItemDetail.model_validate(response.json())
+
+    async def ingest_items(
+        self,
+        *,
+        repo_id: uuid.UUID | None = None,
+        status: IngestStatus | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> IngestPage:
+        """Items in repos you may write to, oldest first."""
+        path = "/ingest" + _query(repo_id=repo_id, status=status, limit=limit, offset=offset)
+        return IngestPage.model_validate((await self._request("GET", path)).json())
+
+    async def ingest_item(self, item_id: uuid.UUID) -> IngestItemDetail:
+        response = await self._request("GET", f"/ingest/{item_id}")
+        return IngestItemDetail.model_validate(response.json())
+
+    async def edit_proposal(self, item_id: uuid.UUID, proposed: BookMetadata) -> IngestItemDetail:
+        body = proposed.model_dump(mode="json")
+        response = await self._request("PUT", f"/ingest/{item_id}/proposal", body)
+        return IngestItemDetail.model_validate(response.json())
+
+    async def approve(
+        self,
+        item_id: uuid.UUID,
+        proposed: BookMetadata | None = None,
+        book_id: uuid.UUID | None = None,
+    ) -> IngestItemDetail:
+        """Approve (409 if someone else already did). With `book_id`, the files join that
+        book."""
+        body = _body(
+            proposed=proposed.model_dump(mode="json") if proposed else None,
+            book_id=str(book_id) if book_id else None,
+        )
+        response = await self._request("POST", f"/ingest/{item_id}/approve", body)
+        return IngestItemDetail.model_validate(response.json())
+
+    async def reject(self, item_id: uuid.UUID) -> IngestItemDetail:
+        """Reject an item waiting for review, or abandon an upload."""
+        response = await self._request("POST", f"/ingest/{item_id}/reject")
+        return IngestItemDetail.model_validate(response.json())
+
+    # -- library (M2) --------------------------------------------------------------------------
+
+    async def books(
+        self,
+        repo_id: uuid.UUID,
+        *,
+        q: str | None = None,
+        author_id: uuid.UUID | None = None,
+        series_id: uuid.UUID | None = None,
+        format: str | None = None,
+        sort: BookSort = "title",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> BookPage:
+        path = f"/repos/{repo_id}/books" + _query(
+            q=q,
+            author_id=author_id,
+            series_id=series_id,
+            format=format,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
+        return BookPage.model_validate((await self._request("GET", path)).json())
+
+    async def authors(
+        self,
+        repo_id: uuid.UUID,
+        *,
+        q: str | None = None,
+        role: ContributorRole | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> AuthorPage:
+        path = f"/repos/{repo_id}/authors" + _query(q=q, role=role, limit=limit, offset=offset)
+        return AuthorPage.model_validate((await self._request("GET", path)).json())
+
+    async def series(
+        self, repo_id: uuid.UUID, *, q: str | None = None, limit: int = 100, offset: int = 0
+    ) -> SeriesPage:
+        path = f"/repos/{repo_id}/series" + _query(q=q, limit=limit, offset=offset)
+        return SeriesPage.model_validate((await self._request("GET", path)).json())
+
+    async def book(self, book_id: uuid.UUID) -> BookDetail:
+        return BookDetail.model_validate((await self._request("GET", f"/books/{book_id}")).json())
+
+    async def update_book(
+        self, book_id: uuid.UUID, changes: BookMetadata, *, move_files: bool = True
+    ) -> BookEdited:
+        """Save a book's metadata. If its folder changes, the files move in a job
+        (`move_job_id`), unless `move_files` is off."""
+        body = changes.model_dump(mode="json") | {"move_files": move_files}
+        if not body.get("title"):
+            body.pop("title", None)
+        response = await self._request("PATCH", f"/books/{book_id}", body)
+        return BookEdited.model_validate(response.json())
+
+    async def delete_book(self, book_id: uuid.UUID) -> None:
+        """Delete a book and its files (manage permission)."""
+        await self._request("DELETE", f"/books/{book_id}")
+
+    @contextlib.asynccontextmanager
+    async def download(
+        self, path: str, headers: dict[str, str] | None = None
+    ) -> AsyncIterator[httpx.Response]:
+        """A streamed GET of binary content (`/books/{id}/files/{fid}`, covers), with the
+        token refreshed like any other request. The response is handed over whatever its status
+        (the caller passes 206, 304 and 416 on); only 401 is handled here."""
+        token = (await self._current()).access_token
+        for attempt in range(2):
+            sent = {**(headers or {}), "Authorization": f"Bearer {token}"}
+            try:
+                async with self._client.stream("GET", PREFIX + path, headers=sent) as response:
+                    if response.status_code == 401 and attempt == 0:
+                        await response.aclose()
+                        token = (await self._refresh(stale=token)).access_token
+                        continue
+                    yield response
+                    return
+            except httpx.TimeoutException:
+                raise ApiError(0, "the server didn't answer in time") from None
+            except httpx.TransportError:
+                raise ApiError(0, "can't reach the server") from None
+
+
+# -- ingest and library (M2) -------------------------------------------------------------------
+#
+# Models for uploading books, reviewing what the server found, and browsing the library. The
+# calls are the last methods of `EchoBookApi` above.
+
+IngestStatus = Literal[
+    "uploading",
+    "identifying",
+    "needs_review",
+    "approved",
+    "organizing",
+    "done",
+    "failed",
+    "rejected",
+]
+ContributorRole = Literal["author", "narrator", "editor", "illustrator", "translator"]
+CONTRIBUTOR_ROLES: tuple[ContributorRole, ...] = (
+    "author",
+    "narrator",
+    "editor",
+    "illustrator",
+    "translator",
+)
+BookSort = Literal["title", "-title", "added", "-added", "author", "-author", "series", "published"]
+CoverSize = Literal["thumbnail", "original"]
+
+
+class UploadConflict(ApiError):
+    """A chunk was sent at the wrong offset: `offset` is where the server wants the next one."""
+
+    def __init__(self, detail: str, offset: int) -> None:
+        super().__init__(409, detail)
+        self.offset = offset
+
+
+class Contributor(BaseModel):
+    name: str
+    sort_name: str | None = None
+    role: ContributorRole = "author"
+
+
+class BookMetadata(BaseModel):
+    """What a reviewer can set (the server's `BookMetadata`)."""
+
+    title: str = ""
+    subtitle: str | None = None
+    sort_title: str | None = None
+    contributors: list[Contributor] = []
+    series: str | None = None
+    series_index: float | None = None
+    language: str | None = None
+    publisher: str | None = None
+    published: str | None = None  # YYYY, YYYY-MM or YYYY-MM-DD
+    description: str | None = None
+    identifiers: dict[str, str] = {}
+    subjects: list[str] = []
+
+
+class IngestFile(BaseModel):
+    position: int
+    path: str
+    size: int
+    received: int
+    format: str | None
+    role: Literal["book", "cover", "skipped", "archive"] | None
+
+    @property
+    def complete(self) -> bool:
+        return self.received >= self.size
+
+
+class Duplicate(BaseModel):
+    book_id: uuid.UUID
+    title: str
+    reasons: list[str]
+
+
+class IngestItem(BaseModel):
+    id: uuid.UUID
+    repo_id: uuid.UUID
+    uploader_id: uuid.UUID
+    source: str
+    status: IngestStatus
+    name: str
+    total_size: int
+    received: int
+    expires_at: datetime | None
+    job_id: uuid.UUID | None
+    book_id: uuid.UUID | None
+    proposed: BookMetadata | None
+    confidence: float | None
+    duplicates: list[Duplicate]
+    has_cover: bool
+    error: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class IngestItemDetail(IngestItem):
+    files: list[IngestFile]
+    detected: dict[str, Any] | None
+    chunk_bytes: int
+
+
+class IngestPage(BaseModel):
+    items: list[IngestItem]
+    total: int
+
+
+class Person(BaseModel):
+    id: uuid.UUID
+    name: str
+    sort_name: str
+    role: ContributorRole
+
+
+class SeriesRef(BaseModel):
+    id: uuid.UUID
+    name: str
+    index: float | None
+
+
+class BookFile(BaseModel):
+    id: uuid.UUID
+    name: str
+    position: int
+    format: str
+    media_type: str
+    size: int
+    sha256: str
+    duration_ms: int | None
+    page_count: int | None
+    chapters: list[dict[str, Any]]
+    toc: list[dict[str, Any]]
+    media_overlays: bool
+
+    @property
+    def is_audio(self) -> bool:
+        return self.media_type.startswith("audio/")
+
+
+class CoverInfo(BaseModel):
+    kind: CoverSize
+    media_type: str
+    width: int | None
+    height: int | None
+
+
+class Book(BaseModel):
+    id: uuid.UUID
+    repo_id: uuid.UUID
+    title: str
+    subtitle: str | None
+    sort_title: str
+    contributors: list[Person]
+    series: SeriesRef | None
+    language: str | None
+    published: str | None
+    formats: list[str]
+    duration_ms: int | None
+    has_cover: bool
+    created_at: datetime
+    updated_at: datetime
+
+    def people(self, role: ContributorRole = "author") -> list[Person]:
+        return [p for p in self.contributors if p.role == role]
+
+
+class BookDetail(Book):
+    status: Literal["organizing", "ready", "deleting"]
+    description: str | None
+    publisher: str | None
+    identifiers: dict[str, str]
+    subjects: list[str]
+    folder: str
+    files: list[BookFile]
+    covers: list[CoverInfo]
+
+    def metadata(self) -> BookMetadata:
+        """The book's metadata in the shape the edit form uses."""
+        return BookMetadata(
+            title=self.title,
+            subtitle=self.subtitle,
+            sort_title=self.sort_title,
+            contributors=[
+                Contributor(name=p.name, sort_name=p.sort_name, role=p.role)
+                for p in self.contributors
+            ],
+            series=self.series.name if self.series else None,
+            series_index=self.series.index if self.series else None,
+            language=self.language,
+            publisher=self.publisher,
+            published=self.published,
+            description=self.description,
+            identifiers=dict(self.identifiers),
+            subjects=list(self.subjects),
+        )
+
+
+class BookEdited(BookDetail):
+    move_job_id: uuid.UUID | None
+
+
+class BookPage(BaseModel):
+    items: list[Book]
+    total: int
+
+
+class Author(BaseModel):
+    id: uuid.UUID
+    name: str
+    sort_name: str
+    books: int
+
+
+class AuthorPage(BaseModel):
+    items: list[Author]
+    total: int
+
+
+class Series(BaseModel):
+    id: uuid.UUID
+    name: str
+    books: int
+
+
+class SeriesPage(BaseModel):
+    items: list[Series]
+    total: int
+
+
+def _query(**fields: Any) -> str:
+    query = urlencode({k: str(v) for k, v in fields.items() if v is not None and v != ""})
+    return f"?{query}" if query else ""
