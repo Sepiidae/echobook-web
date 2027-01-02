@@ -1020,9 +1020,12 @@ class EchoBookApi:
         status: IngestStatus | None = None,
         limit: int = 100,
         offset: int = 0,
+        sort: IngestSort | None = None,
     ) -> IngestPage:
-        """Items in repos you may write to, oldest first."""
-        path = "/ingest" + _query(repo_id=repo_id, status=status, limit=limit, offset=offset)
+        """Items in repos you may write to, oldest first unless `sort` says otherwise."""
+        path = "/ingest" + _query(
+            repo_id=repo_id, status=status, limit=limit, offset=offset, sort=sort
+        )
         return IngestPage.model_validate((await self._request("GET", path)).json())
 
     async def ingest_item(self, item_id: uuid.UUID) -> IngestItemDetail:
@@ -1053,6 +1056,21 @@ class EchoBookApi:
         """Reject an item waiting for review, or abandon an upload."""
         response = await self._request("POST", f"/ingest/{item_id}/reject")
         return IngestItemDetail.model_validate(response.json())
+
+    # Bulk review: each item is handled on its own and reported in `results`.
+
+    async def approve_many(
+        self, ids: list[uuid.UUID], *, include_duplicates: bool = False
+    ) -> BulkOutcome:
+        """Approve up to 500 items with their current proposals. Possible duplicates are
+        skipped unless `include_duplicates`."""
+        body = {"ids": [str(i) for i in ids], "include_duplicates": include_duplicates}
+        return await self._send_json("POST", "/ingest/approve", body, BulkOutcome)
+
+    async def reject_many(self, ids: list[uuid.UUID]) -> BulkOutcome:
+        """Reject up to 500 items."""
+        body = {"ids": [str(i) for i in ids]}
+        return await self._send_json("POST", "/ingest/reject", body, BulkOutcome)
 
     # -- library (M2) --------------------------------------------------------------------------
 
@@ -1235,6 +1253,8 @@ class IngestItem(BaseModel):
     error: str
     created_at: datetime
     updated_at: datetime
+    formats: list[str] = []  # of its book files, once identified
+    has_duplicates: bool = False
 
 
 class IngestItemDetail(IngestItem):
@@ -1246,6 +1266,27 @@ class IngestItemDetail(IngestItem):
 class IngestPage(BaseModel):
     items: list[IngestItem]
     total: int
+
+
+IngestSort = Literal["created", "-created", "confidence", "-confidence", "name", "-name"]
+BulkOutcomeName = Literal["ok", "conflict", "not_found", "skipped", "error"]
+
+
+class BulkItemResult(BaseModel):
+    id: uuid.UUID
+    outcome: BulkOutcomeName
+    detail: str
+    status: IngestStatus | None
+    job_id: uuid.UUID | None  # an approval's organise job
+
+
+class BulkOutcome(BaseModel):
+    results: list[BulkItemResult]
+    ok: int
+    conflict: int
+    not_found: int
+    skipped: int
+    error: int
 
 
 class Person(BaseModel):
