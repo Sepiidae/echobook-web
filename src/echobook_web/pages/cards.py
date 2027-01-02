@@ -13,20 +13,22 @@ from typing import Any, Literal
 from nicegui import app, ui
 
 from .. import theme
-from ..api import Book
+from ..api import Book, ContinueBook
 from .widgets import cover, people_text
+
+AnyBook = Book | ContinueBook  # a card needs only the id, title, people and cover
 
 
 def _attr(text: str) -> str:
     return text.replace('"', "'")
 
 
-def cover_url(book: Book, size: str = "thumbnail") -> str | None:
+def cover_url(book: AnyBook, size: str = "thumbnail") -> str | None:
     return f"/media/books/{book.id}/cover?size={size}" if book.has_cover else None
 
 
 def book_tile(
-    book: Book,
+    book: AnyBook,
     *,
     href: str | None = None,
     progress: float | None = None,
@@ -78,14 +80,14 @@ ProgressKind = Literal["read", "listen"]
 class ContinueEntry:
     """One book on Continue, its reading and listening progress together (0 to 1, or None)."""
 
-    book: Book
+    book: AnyBook
     href: str
     read: float | None = None
     listened: float | None = None
 
 
 def group_continue(
-    rows: Iterable[tuple[Book, str, float, ProgressKind]],
+    rows: Iterable[tuple[AnyBook, str, float, ProgressKind]],
 ) -> list[ContinueEntry]:
     """One entry per book from (book, link, progress, kind) rows, most recent first as given:
     a book read and listened to becomes one card with both bars. The link is the most recent

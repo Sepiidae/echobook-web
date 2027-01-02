@@ -320,7 +320,8 @@ async def test_progress_is_saved_through_the_session_with_stale_writes_refused(
     await web.open("/")
     await web.should_see(marker="continue")
     await web.should_see(marker=f"continue-{book_id}")
-    await web.should_see("Read 75%")
+    await web.should_see(marker="progress-bars")
+    await web.should_not_see(marker=f"hide-{book_id}")  # not until the server can hide
 
 
 async def test_the_conflict_dialog_offers_both_places(web: User, library: Library) -> None:

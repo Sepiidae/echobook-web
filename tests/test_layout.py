@@ -138,6 +138,26 @@ async def seed(admin: EchoBookApi) -> Seeded:
         long_name,
     )
     await wait_item(admin, item_id, "needs_review")
+    # Something to continue (the home page's Continue cards): half read, and a third listened.
+    epub_file = (await admin.book(book_id)).files[0].id
+    locator = {"type": "epub", "href": "OEBPS/text/ch1.xhtml", "progression": 0.5}
+    await admin.save_progress(
+        book_id,
+        {
+            "file_id": str(epub_file),
+            "locator": {**locator, "total_progression": 0.5},
+            "percent": 0.5,
+        },
+    )
+    track = (await admin.book(audio_id)).files[0].id
+    await admin.save_progress(
+        audio_id,
+        {
+            "file_id": str(track),
+            "locator": {"type": "audio", "file_id": str(track), "ms": 30_000},
+            "percent": 0.3,
+        },
+    )
     return Seeded(repo.id, book_id, audio_id, item_id)
 
 
@@ -150,6 +170,9 @@ def pages(s: Seeded) -> dict[str, str]:
         "series": f"/library/{s.repo_id}/series",
         "book": f"/books/{s.book_id}",
         "audiobook": f"/books/{s.audio_id}",
+        "read": f"/read/{s.book_id}",
+        "listen": f"/read/{s.audio_id}?mode=listen",
+        "read-and-listen": f"/read/{s.book_id}?mode=listen",
         "discover": "/discover",
         "upload": "/upload",
         "review": "/review",

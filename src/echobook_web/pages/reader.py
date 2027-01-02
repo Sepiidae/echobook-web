@@ -19,6 +19,7 @@ from typing import Any
 from fastapi.responses import RedirectResponse
 from nicegui import ui
 
+from .. import api as api_module
 from ..api import (
     ApiError,
     BookDetail,
@@ -30,6 +31,7 @@ from ..api import (
 )
 from ..config import Settings
 from ..shell import Page, attempt, fetch, shell
+from .cards import ContinueEntry, continue_grid
 from .widgets import clock, cover, people_text
 
 SCRIPTS = (
@@ -69,15 +71,6 @@ CSS = """
 [data-eb-chapter].eb-current {
   font-weight: 600; background: color-mix(in srgb, var(--q-primary) 16%, transparent);
 }
-"""
-
-
-BARS_CSS = """
-.eb-bar { height: 3px; border-radius: 2px; overflow: hidden;
-  background: color-mix(in srgb, currentColor 14%, transparent); }
-.eb-bar > div { height: 100%; }
-.eb-bar-read > div { background: var(--q-primary); }
-.eb-bar-listen > div { background: var(--q-secondary); }
 """
 
 
@@ -715,53 +708,28 @@ class ReaderPage:
 
 
 async def continue_section(api: EchoBookApi) -> None:
-    """Books the user is part way through, most recent first. Left out if there are none."""
+    """Books the user is part way through, most recent first, as library cards with a reading
+    and a listening bar. Left out if there are none."""
     try:
-        items: list[ContinueItem] = await api.continue_reading(limit=12)
+        items: list[ContinueItem] = await api.continue_reading(limit=24)
     except ApiError:
         return
-    if not items:
-        return
-    ui.add_css(BARS_CSS)
-    with ui.column().classes("w-full q-pa-md gap-2").mark("continue"):
-        ui.label("Continue").classes("text-h6")
-        with ui.row().classes("w-full gap-3").props('role="list" aria-label="Continue"'):
-            for item in items:
-                book, progress = item.book, item.progress
-                target = read_link(book.id, progress)
-                with (
-                    ui.card()
-                    .classes("cursor-pointer q-pa-sm")
-                    .style("width: 160px")
-                    .on("click", lambda t=target: ui.navigate.to(t))
-                    .props(f'role="listitem" aria-label="Continue {_attr(book.title)}"')
-                    .mark(f"continue-{book.id}")
-                ):
-                    cover(
-                        f"/media/books/{book.id}/cover?size=thumbnail" if book.has_cover else None,
-                        book.title,
-                        width="144px",
-                    )
-                    ui.link(book.title, target).classes("text-subtitle2 ellipsis-2-lines")
-                    progress_bars(*progress.fractions(book.duration_ms))
-                    if progress.device_name:
-                        ui.label(progress.device_name).classes("text-caption ellipsis")
+    entries = []
+    for item in items:
+        read, listened = item.progress.fractions(item.book.duration_ms)
+        entries.append(
+            ContinueEntry(item.book, read_link(item.book.id, item.progress), read, listened)
+        )
 
+    async def hide(entry: ContinueEntry) -> None:
+        try:
+            await api.hide_from_continue(entry.book.id)
+        except ApiError as exc:
+            ui.notify(f"Couldn't hide it: {exc.message}", type="negative")
+            return
+        ui.navigate.reload()
 
-def progress_bars(read: float | None, listen: float | None) -> None:
-    """Two thin bars, reading (accent) and listening (second colour), with one label."""
-    words = []
-    if read is not None:
-        words.append(f"Read {round(read * 100)}%")
-    if listen is not None:
-        words.append(f"Listened {round(listen * 100)}%")
-    label = ", ".join(words) or "Not started"
-    with ui.column().classes("eb-bars w-full gap-1").props(f'role="img" aria-label="{label}"'):
-        for kind, value in (("read", read), ("listen", listen)):
-            if value is not None:
-                with ui.element("div").classes(f"eb-bar eb-bar-{kind}"):
-                    ui.element("div").style(f"width: {value * 100:.1f}%")
-    ui.label(label).classes("text-caption ellipsis").props('aria-hidden="true"')
+    continue_grid(entries, on_hide=hide if api_module.CAN_HIDE_FROM_CONTINUE else None)
 
 
 def register(settings: Settings) -> None:
