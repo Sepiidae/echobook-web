@@ -33,6 +33,9 @@ are in [echobook/docs/guide](https://github.com/Sepiidae/echobook/tree/main/docs
   sleep timer and lock-screen controls; progress that follows you between devices (with a
   Continue shelf on Home), bookmarks and highlights, and **read-along** that highlights the
   passage being spoken. See [Reading in the browser](#reading-in-the-browser).
+- **Reading apps (OPDS):** connect KOReader, Thorium, Panels, Moon+ Reader and other OPDS apps.
+  Your account page shows the catalog addresses and setup steps, and creates and revokes app
+  passwords (each shown once); administrators turn the catalog on or off.
 - **Repos and sharing:** create repos, choose their folder layout, share them with people or
   groups (read, add and edit, or manage), and turn on DLNA for a repo.
 - **Administration:** users, organizations and groups, storage locations with health checks, and

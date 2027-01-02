@@ -138,6 +138,9 @@ async def seed(admin: EchoBookApi) -> Seeded:
         long_name,
     )
     await wait_item(admin, item_id, "needs_review")
+    # Reading apps (the account page): OPDS on, and an app password with a long name.
+    await admin.update_opds_settings(True)
+    await admin.create_app_password("KOReader on the old Kobo Libra 2 in the kitchen drawer")
     # Something to continue (the home page's Continue cards): half read, and a third listened.
     epub_file = (await admin.book(book_id)).files[0].id
     locator = {"type": "epub", "href": "OEBPS/text/ch1.xhtml", "progression": 0.5}
@@ -186,6 +189,7 @@ def pages(s: Seeded) -> dict[str, str]:
         "admin-users": "/admin/users",
         "admin-storage": "/admin/storage",
         "admin-catalogs": "/admin/catalogs",
+        "admin-opds": "/admin/opds",
     }
 
 

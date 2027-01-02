@@ -8,7 +8,7 @@ from nicegui import ui
 # Ingest and library (M2).
 from . import media, theme
 from .config import Settings
-from .pages import account, auth, discover, home, orgs, repos, review, storage, upload, users
+from .pages import account, auth, discover, home, opds, orgs, repos, review, storage, upload, users
 from .pages import library as library_pages
 from .pages import reader as reader_pages
 from .pages.jobs import register as register_jobs
@@ -38,7 +38,7 @@ def register(settings: Settings) -> None:
     register_jobs(settings)
     # Ingest and library (M2).
     media.register(settings)
-    for module in (upload, review, library_pages, discover):
+    for module in (upload, review, library_pages, discover, opds):
         module.register(settings)
     # Reading and listening (M3).
     reader_pages.register(settings)

@@ -1,4 +1,4 @@
-"""My account: profile, password, two-factor sign-in and signed-in devices."""
+"""My account: profile, password, two-factor sign-in, signed-in devices and reading apps."""
 
 import uuid
 
@@ -9,6 +9,7 @@ from nicegui import ui
 from ..api import User
 from ..config import Settings
 from ..shell import Page, attempt, confirm, fetch, icon_button, modal, section, shell
+from .opds import public_origin, reading_apps
 
 
 def show_recovery_codes(codes: list[str]) -> None:
@@ -224,4 +225,6 @@ def register(settings: Settings) -> None:
 
             with devices_body:
                 await devices()
+
+            await reading_apps(api, page.me, public_origin(ui.context.client.request))
         return None

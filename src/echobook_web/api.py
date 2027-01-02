@@ -21,7 +21,7 @@ from typing import Any, Literal, Protocol, TypeVar
 from urllib.parse import quote, urlencode
 
 import httpx
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, SecretStr, TypeAdapter
 
 from . import __version__
 
@@ -172,6 +172,28 @@ class Session(BaseModel):
     device_name: str
     last_refreshed_at: datetime
     expires_at: datetime
+
+
+class OpdsSettings(BaseModel):
+    enabled: bool
+    feed_path: str = "/opds"  # OPDS 1.2 (Atom), on the server's public origin
+    feed_v2_path: str = "/opds/v2"  # OPDS 2.0 (JSON)
+
+
+class AppPassword(BaseModel):
+    """A password a reading app signs in to the OPDS catalog with (never the account's)."""
+
+    id: uuid.UUID
+    name: str
+    scopes: list[str] = []
+    created_at: datetime
+    last_used_at: datetime | None = None
+
+
+class AppPasswordCreated(AppPassword):
+    # Sent this once. A SecretStr, so it never shows in a repr, a log line or a traceback.
+    password: SecretStr
+    username: str
 
 
 class Org(BaseModel):
@@ -678,6 +700,29 @@ class EchoBookApi:
 
     async def revoke_session(self, session_id: uuid.UUID) -> None:
         await self._request("DELETE", f"/me/sessions/{session_id}")
+
+    # -- reading apps (OPDS) -------------------------------------------------------------------
+
+    async def opds_settings(self) -> OpdsSettings:
+        """Whether the server's OPDS catalog is on, and its paths. Anyone signed in may ask."""
+        return await self._get("/opds/settings", OpdsSettings)
+
+    async def update_opds_settings(self, enabled: bool) -> OpdsSettings:
+        """Turn the OPDS catalog on or off (administrators)."""
+        return await self._send_json("PUT", "/opds/settings", {"enabled": enabled}, OpdsSettings)
+
+    async def app_passwords(self) -> list[AppPassword]:
+        """The user's app passwords, newest first (their values are never sent again)."""
+        return await self._list("/me/app-passwords", AppPassword)
+
+    async def create_app_password(self, name: str) -> AppPasswordCreated:
+        """A new app password; the answer holds it this one time. 409 past the limit (50)."""
+        return await self._send_json(
+            "POST", "/me/app-passwords", {"name": name}, AppPasswordCreated
+        )
+
+    async def revoke_app_password(self, app_password_id: uuid.UUID) -> None:
+        await self._request("DELETE", f"/me/app-passwords/{app_password_id}")
 
     # -- users (administrators) ----------------------------------------------------------------
 
