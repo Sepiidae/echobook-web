@@ -1,6 +1,6 @@
 [project]
 name = "echobook-web"
-version = "0.4.0"
+version = "0.5.0"
 description = "EchoBook web client: uploads, metadata review, reading and listening, repos, sharing and administration"
 readme = "README.md"
 license = "MIT"
