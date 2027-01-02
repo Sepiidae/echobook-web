@@ -264,3 +264,13 @@ test("comic spreads: the cover alone, then pairs", () => {
   assert.deepEqual(plain(spreadOf(6, 6, true)), [6]);
   assert.deepEqual(plain(spreadOf(4, 6, false)), [4]);
 });
+
+test("the EPUB view locks down any frame it is given, whatever its sandbox said", () => {
+  const { EpubView } = load("core.js", "epubview.js").EchoBookEpub;
+  for (const given of [null, "allow-scripts allow-same-origin", "allow-scripts", ""]) {
+    const attributes = new Map(given === null ? [] : [["sandbox", given]]);
+    const frame = { getAttribute: (n) => attributes.get(n) ?? null, setAttribute: (n, v) => attributes.set(n, v) };
+    new EpubView({ frame, bookId: "b", fileId: "f" });
+    assert.equal(attributes.get("sandbox"), "allow-same-origin", `from ${given}`);
+  }
+});
