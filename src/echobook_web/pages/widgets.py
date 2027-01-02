@@ -71,6 +71,36 @@ def initials(title: str) -> str:
     return "".join(w[0] for w in words[:2]).upper() or "?"
 
 
+def percent(fraction: float | None) -> int | None:
+    """0 to 1 as a whole percentage, or None when there is nothing to show."""
+    if fraction is None or fraction <= 0:
+        return None
+    return max(1, min(100, round(fraction * 100)))
+
+
+def progress_bars(read: float | None = None, listened: float | None = None) -> None:
+    """Thin bars along the bottom of a cover, left to right: reading in the accent colour,
+    listening in the second one, each only when there is progress. One label says both, so a
+    screen reader hears it once and colour is never the only signal."""
+    bars = [
+        ("read", "eb-bar-read", percent(read)),
+        ("listened", "eb-bar-listen", percent(listened)),
+    ]
+    shown = [(words, kind, value) for words, kind, value in bars if value is not None]
+    if not shown:
+        return
+    label = ", ".join(f"{words.capitalize()} {value}%" for words, _, value in shown)
+    with (
+        ui.element("div")
+        .classes("eb-progress")
+        .props(f'role="img" aria-label="{label}"')
+        .mark("progress-bars")
+    ):
+        for _, kind, value in shown:
+            with ui.element("div").classes(f"eb-bar {kind}").props('aria-hidden="true"'):
+                ui.element("div").style(f"width: {value}%")
+
+
 def cover(
     src: str | None,
     title: str,
@@ -78,11 +108,13 @@ def cover(
     width: str = "120px",
     square: bool = False,
     progress: float | None = None,
+    listened: float | None = None,
 ) -> ui.element:
     """A cover in a box of fixed shape (2:3, or square for cards), the image fitted inside it
-    (letterboxed on the theme's surface), or a placeholder with the title's initials. The image
-    comes from this server's media routes (the browser's session decides what it may see) and
-    loads lazily. `progress` (0 to 1) draws a bar along the bottom."""
+    (letterboxed on the theme's surface), or a placeholder with the title's initials (also shown
+    if the image won't load). The image comes from this server's media routes (the browser's
+    session decides what it may see) and loads lazily. `progress` (reading) and `listened` (0 to
+    1) draw thin bars along the bottom."""
     box = (
         ui.element("div")
         .classes("eb-cover " + ("eb-square" if square else "eb-portrait"))
@@ -90,27 +122,14 @@ def cover(
     )
     with box:
         if src:
-            ui.image(src).props(
+            image = ui.image(src).props(
                 f'alt="Cover of {_attr(title)}" fit=contain loading=lazy no-spinner'
-            ).classes("absolute-full")
+            )
+            with image.classes("absolute-full"), image.add_slot("error"):
+                _placeholder(title)
         else:
-            with (
-                ui.element("div")
-                .classes("eb-initials")
-                .props(f'role="img" aria-label="No cover for {_attr(title)}"')
-            ):
-                ui.label(initials(title)).props('aria-hidden="true"')
-        if progress is not None and progress > 0:
-            percent = max(0, min(100, round(progress * 100)))
-            with (
-                ui.element("div")
-                .classes("eb-progress")
-                .props(
-                    f'role="progressbar" aria-valuenow="{percent}" aria-valuemin="0" '
-                    f'aria-valuemax="100" aria-label="{percent}% done"'
-                )
-            ):
-                ui.element("div").style(f"width: {percent}%")
+            _placeholder(title)
+        progress_bars(progress, listened)
     return box
 
 

@@ -1,4 +1,4 @@
-"""Home: shelves of the selected library (recently added, something to discover), and search
+"""Home: shelves of the selected library (recently added, something to rediscover), and search
 across its books, authors and series.
 
 Other features add shelves above these through `SHELVES` (the reader adds Continue): each is
@@ -64,7 +64,7 @@ async def home(page: Page) -> None:
             if found is not None and found.items:
                 picks = list(found.items)
                 random.shuffle(picks)
-                with shelf("Discover", "discover"):
+                with shelf("Rediscover", "rediscover"):
                     for book in picks:
                         book_tile(book)
     if len(page.repos) > 1 or not recent.items:

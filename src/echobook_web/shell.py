@@ -23,7 +23,8 @@ from .api import ApiError, EchoBookApi, MappingTokenStore, Repo, SignInRequired,
 from .config import Settings
 
 # The navigation rail: (key, label, icon, administrators only). Library, Series and Authors are
-# the selected library's; Discover is the public-domain catalogs; Collections waits for a server API (it is left out until then).
+# the selected library's; Discover is the public-domain catalogs. Collections waits for a server
+# API (it is left out until then).
 RAIL = [
     ("home", "Home", "home", False),
     ("library", "Library", "local_library", False),

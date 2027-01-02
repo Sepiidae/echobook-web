@@ -133,11 +133,36 @@ body { --card: 160px; }
   font-weight: 700; letter-spacing: .04em; color: var(--eb-on-primary-container);
   background: linear-gradient(135deg, var(--eb-primary-container), var(--eb-surface-4));
   font-size: clamp(1rem, calc(var(--card) / 5), 3.5rem); }
-.eb-cover .eb-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.45); }
-.eb-cover .eb-progress > div { height: 100%; background: var(--eb-primary); }
+/* Progress along the bottom of a cover: one thin bar each for reading and listening. */
+.eb-cover .eb-progress { position: absolute; left: 0; right: 0; bottom: 0; display: flex;
+  flex-direction: column; gap: 2px; padding: 0 0 0; background: rgba(0,0,0,.5); }
+.eb-cover .eb-bar { height: 4px; }
+.eb-cover .eb-bar > div { height: 100%; }
+.eb-cover .eb-bar-read > div { background: var(--eb-primary); }
+.eb-cover .eb-bar-listen > div { background: var(--eb-accent); }
+/* A card's small hide button, over the top right of its cover. */
+.eb-card-wrap { position: relative; min-width: 0; }
+.eb-card-wrap .eb-card-hide { position: absolute; top: 4px; right: 4px; z-index: 1;
+  background: rgba(0,0,0,.6); color: #fff; }
+.eb-card-wrap .eb-card-hide .q-icon { font-size: 16px; }
+.eb-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: .8rem; color: var(--eb-on-surface-variant); }
+.eb-legend > *::before { content: ""; display: inline-block; width: 16px; height: 4px; margin-right: 6px;
+  vertical-align: middle; background: var(--eb-primary); }
+.eb-legend .eb-legend-listen::before { background: var(--eb-accent); }
 .eb-cover .eb-badges { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
 .eb-cover .eb-badges span { background: rgba(0,0,0,.6); color: #fff; border-radius: 6px; font-size: .65rem;
   padding: 1px 5px; font-weight: 600; }
+
+/* A marker on a cover, e.g. "Audiobook" on Discover. */
+.eb-cover .eb-kind { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.65); color: #fff;
+  border-radius: 6px; font-size: .68rem; font-weight: 600; padding: 1px 6px; display: flex;
+  align-items: center; gap: 3px; }
+
+/* A catalog entry's details (Discover): cover beside the text, stacked on phones. */
+.eb-entry-head { display: grid; gap: 16px; grid-template-columns: minmax(0, 140px) minmax(0, 1fr); }
+@media (max-width: 480px) { .eb-entry-head { grid-template-columns: minmax(0, 1fr); }
+  .eb-entry-head > :first-child { max-width: 140px; } }
+.eb-description { white-space: pre-line; }
 
 /* A row of the list view: one fixed height whatever the text. */
 .eb-list-row { height: 72px; }

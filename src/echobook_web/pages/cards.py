@@ -4,8 +4,11 @@ so rows line up whatever the text."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import uuid
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from nicegui import app, ui
 
@@ -27,24 +30,107 @@ def book_tile(
     *,
     href: str | None = None,
     progress: float | None = None,
+    listened: float | None = None,
     subtitle: str | None = None,
-) -> ui.link:
+    on_hide: Callable[[], Any] | None = None,
+) -> ui.element:
     """One book: a link (so it works from the keyboard and opens in a new tab) to `href`, the
-    book's page by default. `subtitle` replaces the authors line."""
+    book's page by default. `progress` (reading) and `listened` draw thin bars on the cover.
+    `subtitle` replaces the authors line. With `on_hide`, a small X beside the link hides it
+    (a sibling, not inside the link: interactive elements don't nest)."""
     target = href or f"/books/{book.id}"
     line = subtitle if subtitle is not None else people_text(book.contributors)
-    tile = (
-        ui.link(target=target)
-        .classes("eb-card")
-        .props(f'role="listitem" aria-label="{_attr(book.title)}" title="{_attr(book.title)}"')
-        .mark(f"book-{book.id}")
+    wrap = (
+        ui.element("div").classes("eb-card-wrap").props('role="listitem"').mark(f"book-{book.id}")
     )
-    with tile:
-        cover(cover_url(book), book.title, width="100%", square=True, progress=progress)
-        ui.label(book.title).classes("eb-card-title eb-ellipsis")
-        # Always drawn, empty or not, so every card has the same height.
-        ui.label(line or "\u00a0").classes("eb-card-sub eb-ellipsis")
-    return tile
+    with wrap:
+        with (
+            ui.link(target=target)
+            .classes("eb-card")
+            .props(f'aria-label="{_attr(book.title)}" title="{_attr(book.title)}"')
+        ):
+            cover(
+                cover_url(book),
+                book.title,
+                width="100%",
+                square=True,
+                progress=progress,
+                listened=listened,
+            )
+            ui.label(book.title).classes("eb-card-title eb-ellipsis")
+            # Always drawn, empty or not, so every card has the same height.
+            ui.label(line or "\u00a0").classes("eb-card-sub eb-ellipsis")
+        if on_hide is not None:
+            hide = ui.button(icon="close", on_click=on_hide).props(
+                f'flat round dense size=sm aria-label="Hide {_attr(book.title)} from Continue"'
+            )
+            with hide.classes("eb-card-hide").mark(f"hide-{book.id}"):
+                ui.tooltip("Hide from Continue")
+    return wrap
+
+
+# -- Continue ------------------------------------------------------------------------------------
+
+ProgressKind = Literal["read", "listen"]
+
+
+@dataclass
+class ContinueEntry:
+    """One book on Continue, its reading and listening progress together (0 to 1, or None)."""
+
+    book: Book
+    href: str
+    read: float | None = None
+    listened: float | None = None
+
+
+def group_continue(
+    rows: Iterable[tuple[Book, str, float, ProgressKind]],
+) -> list[ContinueEntry]:
+    """One entry per book from (book, link, progress, kind) rows, most recent first as given:
+    a book read and listened to becomes one card with both bars. The link is the most recent
+    row's, so the card carries on where you were."""
+    entries: dict[uuid.UUID, ContinueEntry] = {}
+    for book, href, fraction, kind in rows:
+        entry = entries.setdefault(book.id, ContinueEntry(book, href))
+        if kind == "listen":
+            entry.listened = fraction if entry.listened is None else entry.listened
+        elif entry.read is None:
+            entry.read = fraction
+    return list(entries.values())
+
+
+def continue_grid(
+    entries: list[ContinueEntry],
+    on_hide: Callable[[ContinueEntry], Awaitable[None] | None] | None = None,
+) -> None:
+    """Continue, drawn like the library: the same cards in the same grid, with a reading and a
+    listening bar. `on_hide` puts an X on each card (pass it only when the server can hide)."""
+    if not entries:
+        return
+    with ui.column().classes("w-full gap-2").mark("continue"):
+        with ui.element("div").classes("eb-shelf-head w-full"):
+            ui.label("Continue").classes("eb-title").props('role="heading" aria-level="2"')
+            with ui.element("div").classes("eb-legend").props('aria-hidden="true"'):
+                ui.label("Reading").classes("eb-legend-read")
+                ui.label("Listening").classes("eb-legend-listen")
+        with grid("Continue"):
+            for entry in entries:
+                hide = None
+                if on_hide is not None:
+
+                    async def hide(e: ContinueEntry = entry) -> None:
+                        result = on_hide(e)
+                        if isinstance(result, Awaitable):
+                            await result
+
+                book_tile(
+                    entry.book,
+                    href=entry.href,
+                    progress=entry.read,
+                    listened=entry.listened,
+                    on_hide=hide,
+                ).mark(f"continue-{entry.book.id}")
 
 
 def grid(label: str) -> ui.element:

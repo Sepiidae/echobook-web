@@ -6,8 +6,8 @@ Admin → Catalogs.
 Covers come through this server's `/media/catalogs/.../cover` route (see `media.py`), which uses
 the signed-in session's own token.
 
-The cards use the same classes as the library grid of the dark Material theme (`eb-grid`,
-`eb-card`, `eb-cover`); `CSS` gives them their shape on this page until that theme provides it.
+The cards use the library grid's classes from the theme (`eb-grid`, `eb-card`, `eb-cover`, see
+`static/theme.css`), so they look and size like every other book card.
 """
 
 from __future__ import annotations
@@ -45,40 +45,6 @@ from ..shell import (
 )
 from .jobs import when
 from .widgets import duration, guarded, writable
-
-# Shapes only; colours come from the theme's variables, with neutral stand-ins until it lands.
-CSS = """
-.eb-discover { --card-size: var(--card, 160px); }
-.eb-discover .eb-grid { display: grid; width: 100%; gap: 20px 16px;
-  grid-template-columns: repeat(auto-fill, minmax(min(var(--card-size), calc(50% - 8px)), 1fr)); }
-.eb-discover .eb-card { display: flex; flex-direction: column; gap: 2px; min-width: 0;
-  cursor: pointer; border-radius: 10px; color: inherit; }
-.eb-discover .eb-card:hover .eb-cover { filter: brightness(1.08); }
-.eb-discover .eb-card-title { font-weight: 600; font-size: .9rem; line-height: 1.3rem;
-  height: 1.3rem; margin-top: 6px; }
-.eb-discover .eb-card-sub { font-size: .8rem; line-height: 1.15rem; height: 1.15rem;
-  color: var(--eb-on-surface-variant, #757575); }
-.eb-discover .eb-ellipsis, .eb-catalog-entry .eb-ellipsis { overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.eb-discover .eb-cover, .eb-catalog-entry .eb-cover { position: relative; width: 100%;
-  aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; flex: none;
-  background: var(--eb-surface-4, #9e9e9e33); }
-.eb-discover .eb-cover img, .eb-catalog-entry .eb-cover img { position: absolute; inset: 0;
-  width: 100%; height: 100%; object-fit: cover; }
-.eb-discover .eb-initials, .eb-catalog-entry .eb-initials { position: absolute; inset: 0;
-  display: flex; align-items: center; justify-content: center; font-weight: 700;
-  font-size: 1.6rem; letter-spacing: .04em; opacity: .75; padding: 8px; text-align: center; }
-.eb-discover .eb-kind { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.65);
-  color: #fff; border-radius: 6px; font-size: .68rem; font-weight: 600; padding: 1px 6px;
-  display: flex; align-items: center; gap: 3px; }
-.eb-catalog-entry .eb-entry-head { display: grid; gap: 16px;
-  grid-template-columns: minmax(0, 140px) minmax(0, 1fr); }
-@media (max-width: 480px) {
-  .eb-catalog-entry .eb-entry-head { grid-template-columns: minmax(0, 1fr); }
-  .eb-catalog-entry .eb-entry-head > :first-child { max-width: 140px; } }
-.eb-catalog-entry .eb-description { white-space: pre-line; overflow-wrap: anywhere; }
-.eb-discover, .eb-catalog-entry { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
-"""
 
 KIND_WORDS = {"ebook": ("Ebook", "menu_book"), "audiobook": ("Audiobook", "headphones")}
 # Errors from "add to library", and what they mean to the person adding.
@@ -125,7 +91,7 @@ def byline(entry: CatalogEntry) -> str:
 
 def cover_box(entry: CatalogEntry, *, kind_badge: bool = False) -> None:
     """The cover, over a placeholder of the same shape (shown if there is none, or it fails)."""
-    with ui.element("div").classes("eb-cover").props('aria-hidden="true"'):
+    with ui.element("div").classes("eb-cover eb-square").props('aria-hidden="true"'):
         ui.label(initials(entry.title)).classes("eb-initials")
         src = catalog_cover_url(entry.cover)
         if src:
@@ -349,7 +315,6 @@ def register(settings: Settings) -> None:
         page = await shell(settings, "Discover")
         if not isinstance(page, Page):
             return page
-        ui.add_css(CSS)
         api, me = page.api, page.me
         listed = await fetch(api.catalogs())
         repos = await fetch(api.repos()) or []

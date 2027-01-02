@@ -150,6 +150,7 @@ def pages(s: Seeded) -> dict[str, str]:
         "series": f"/library/{s.repo_id}/series",
         "book": f"/books/{s.book_id}",
         "audiobook": f"/books/{s.audio_id}",
+        "discover": "/discover",
         "upload": "/upload",
         "review": "/review",
         "review-item": f"/review/{s.item_id}",
@@ -161,6 +162,7 @@ def pages(s: Seeded) -> dict[str, str]:
         "storage": "/storage",
         "admin-users": "/admin/users",
         "admin-storage": "/admin/storage",
+        "admin-catalogs": "/admin/catalogs",
     }
 
 
