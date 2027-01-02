@@ -49,8 +49,9 @@ are in [echobook/docs/guide](https://github.com/Sepiidae/echobook/tree/main/docs
   ([#36](https://github.com/Sepiidae/echobook-web/pull/36)).
 
 **Planned** (see the [plan](https://github.com/Sepiidae/echobook/blob/main/docs/ARCHITECTURE.md)):
-pages for audiobook generation, imports from other servers, public-domain catalogs, backups, and
-sign-in providers.
+pages for audiobook generation, imports from other servers, backups, and sign-in providers, and
+a Discover page for the public-domain catalogs (Project Gutenberg, Standard Ebooks and LibriVox),
+which the server already offers.
 
 ## Run it
 
