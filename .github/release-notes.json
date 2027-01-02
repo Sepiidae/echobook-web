@@ -2,7 +2,7 @@
   "product": "EchoBook Web",
   "compatibility": {
     "API": "/api/v1",
-    "Minimum server": "0.4.0 (the oldest server this release was tested with; older v1 servers may lack pages' endpoints)",
+    "Minimum server": "0.5.0 (the reader, progress sync, bookmarks, read-along and EPUB/comic pages need the server's reading endpoints, added in 0.5.0)",
     "Tested with": "the platform release in Sepiidae/echobook docs/releases/COMPATIBILITY.md that lists this version"
   }
 }
