@@ -112,6 +112,7 @@ a { color: var(--eb-primary); }
 .eb-toolbar .eb-title { font-size: 1.35rem; font-weight: 600; flex: 1 1 12rem; }
 .eb-chip.q-chip { background: var(--eb-surface-3); color: var(--eb-on-surface); border: 1px solid var(--eb-outline); }
 .eb-chip.q-chip.eb-on { background: var(--eb-primary-container); color: var(--eb-on-primary-container); border-color: transparent; }
+.eb-chip.q-chip .q-chip__icon { color: inherit; }  /* not Quasar's faint grey (too light on light) */
 
 /* -- book cards: every one the same size ----------------------------------------------------- */
 body { --card: 160px; }

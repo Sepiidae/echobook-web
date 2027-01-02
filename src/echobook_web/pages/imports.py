@@ -20,7 +20,7 @@ drops every saved credential on the server, so the wizard asks for them again.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -93,7 +93,7 @@ VERDICTS: dict[str, tuple[str, str, str]] = {
     "no_files": ("No files", "report", "the source has no book files for it: skipped"),
 }
 RECORDS: dict[str, tuple[str, str]] = {
-    "queued": ("In progress", "hourglass_top"),
+    "queued": ("Queued or in Review", "hourglass_top"),
     "imported": ("Imported", "check_circle"),
     "duplicate": ("Already here", "content_copy"),
     "rejected": ("Rejected", "block"),
@@ -461,10 +461,14 @@ async def latest_jobs(api: EchoBookApi, connections: list[Connection]) -> dict[u
 
 
 def follow_jobs(
-    client: Client, ctx: Context, cards: dict[uuid.UUID, ConnectionCard], area: ui.element
+    client: Client,
+    ctx: Context,
+    cards: dict[uuid.UUID, ConnectionCard],
+    area: ui.element,
+    finished: Callable[[], Awaitable[None]] | None = None,
 ) -> LiveStatus:
     """Keep the cards' import progress live from the jobs event stream; when an import
-    finishes, read its connection again (last synced, last error)."""
+    finishes, read its connection again (last synced, last error), then call `finished`."""
     live = LiveStatus()
 
     async def on_event(event: ServerEvent) -> None:
@@ -479,6 +483,8 @@ def follow_jobs(
                     fresh = await fetch(ctx.imports.connection(card.connection.id))
                     if fresh is not None:
                         card.update(connection=fresh)
+                    if finished is not None:
+                        await finished()
 
     async def on_open(reconnected: bool) -> None:
         live.set("Live", "sensors")
@@ -550,7 +556,8 @@ class Wizard:
                         chip = ui.chip(f"{index + 1}. {title}", color=None).props("dense square")
                         chip.classes("eb-chip")
                         self.step_chips.append(chip)
-            self.heading = ui.label().classes("text-h6").props('role="heading" aria-level="2"')
+            self.heading = ui.label().classes("text-h6")
+            self.heading.props('role="heading" aria-level="2" aria-live="polite"')
             self.heading.mark("step-heading")
             with ui.row().classes("w-full items-start no-wrap gap-2"):
                 ui.icon("help_outline").props('aria-hidden="true"')
@@ -1195,8 +1202,8 @@ class Wizard:
             value=c.config.import_progress if c else True,
         ).mark("import-progress")
         ui.label(
-            "Progress comes over for the source users matched on the preview step. EchoBook "
-            "keeps whichever position is further on."
+            "Progress comes over for the source users matched on the preview step. The newest "
+            "position wins: a place saved here more recently than on the source is kept."
         ).classes("text-caption")
         with ui.row().classes("gap-2"):
             ui.button("Start import", icon="play_arrow", on_click=self.start).props("no-caps").mark(
@@ -1376,9 +1383,16 @@ def register(settings: Settings) -> None:
                     settings_card(ctx, connection)
                     intro()
                 with ui.tab_panel(records_tab).classes("q-px-none"):
-                    await Records(ctx, connection).build()
+                    records = Records(ctx, connection)
+                    await records.build()
+
+            async def opened(e: Any) -> None:
+                if e.value in ("records", records_tab):
+                    await records.reload()
+
+            tabs.on_value_change(opened)
         with area:
-            follow_jobs(client, ctx, cards, area)
+            follow_jobs(client, ctx, cards, area, records.reload)
         return None
 
 
@@ -1430,6 +1444,10 @@ class Records:
         self.more = ui.button("Load more", on_click=self.load_more).props("flat no-caps")
         self.more.mark("records-more")
         await self.choose("")
+
+    async def reload(self) -> None:
+        """Read the records again (an import has finished, or the tab was opened)."""
+        await self.choose("" if self.status is None else self.status)
 
     async def choose(self, value: str) -> None:
         self.status = value or None  # type: ignore[assignment]
