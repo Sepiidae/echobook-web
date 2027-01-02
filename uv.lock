@@ -651,7 +651,7 @@ wheels = [
 [[package]]
 name = "echobook-server"
 version = "0.3.1"
-source = { git = "https://github.com/Sepiidae/echobook-server?branch=bulk-review#df75af72f5bf2b10d3f964dc1674788cb580271d" }
+source = { git = "https://github.com/Sepiidae/echobook-server?branch=main#da5bbca471bb0e40e155423ce7ea9d7706fbbec7" }
 dependencies = [
     { name = "aiomysql" },
     { name = "aiosqlite" },
@@ -707,7 +707,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "echobook-server", git = "https://github.com/Sepiidae/echobook-server?branch=bulk-review" },
+    { name = "echobook-server", git = "https://github.com/Sepiidae/echobook-server?branch=main" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pyotp", specifier = ">=2.12.5" },
     { name = "pytest", specifier = ">=8" },
