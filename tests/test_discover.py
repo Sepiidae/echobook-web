@@ -176,13 +176,37 @@ async def test_discover_prepares_gutenberg_then_adds_a_book(
     await web.should_see(marker="entry-source", retries=50)
     await web.should_see("Rights")
     await web.should_see(marker="entry-format")
+    await web.should_not_see(marker="badge-/review")  # nothing waiting yet
     web.find(marker="entry-add").click()
     await web.should_see(marker="added", retries=50)
+    await notified(web, "then it will wait in Review before it appears in the library")
     await web.should_see(marker="added-job")
-    await web.should_see(marker="added-review")
-    await notified(web, "download has started")
+    # Followed until it is waiting in Review: a button to it, and the rail's badge counts it.
+    await web.should_see(marker="review-now", retries=100)
+    await web.should_see("It is waiting in Review")
+    await web.should_see(marker="badge-/review", retries=50)
+    badge = next(iter(web.find(marker="badge-/review").elements))
+    assert badge.text == "1"  # type: ignore[attr-defined]
     queue = await library.admin.ingest_items(repo_id=library.repo.id)
     assert queue.total == 1
+    web.find(marker="review-now").click()
+    await web.should_see(marker="reject", retries=50)  # the item's review page
+
+
+async def test_adding_to_an_auto_approving_repo_says_it_will_appear_in_the_library(
+    web: User, library: Library, server: Server
+) -> None:
+    await library.admin.update_repo(library.repo.id, auto_approve=True)
+    await gutenberg_ready(library.admin, server)
+    await sign_in(web)
+    await web.open("/discover?catalog=gutenberg&q=pride")
+    await web.should_see(marker="entry-gutenberg-1342", retries=50)
+    web.find(marker="entry-gutenberg-1342").click()
+    await web.should_see(marker="entry-format", retries=50)
+    web.find(marker="entry-add").click()
+    await notified(web, "then it will appear in the library shortly")
+    await web.should_see(marker="added-book", retries=150)
+    await web.should_see("It is in the library.")
 
 
 async def test_discover_shows_audiobook_details(web: User, library: Library) -> None:

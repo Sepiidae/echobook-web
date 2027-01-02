@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi.responses import RedirectResponse
-from nicegui import app, ui
+from nicegui import Client, app, ui
 
 from . import __version__, theme
 from .api import ApiError, EchoBookApi, MappingTokenStore, Repo, SignInRequired, User
@@ -313,11 +313,10 @@ def frame(
             with item:
                 with ui.element("span").classes("eb-rail-icon"):
                     ui.icon(icon, size="24px").props('aria-hidden="true"')
-                    count = (badges or {}).get(target)
-                    if count:
-                        ui.badge(str(count), color="primary").props(
-                            f'rounded aria-label="{count} waiting"'
-                        ).mark(f"badge-{target}")
+                    if target in BADGED:
+                        badge = ui.badge(color="primary").props("rounded").mark(f"badge-{target}")
+                        rail_badges(ui.context.client)[target] = badge
+                        show_badge(badge, (badges or {}).get(target, 0))
                 ui.label(label)
         ui.label(f"v{__version__}").classes("eb-rail-version").mark("version")
     with (
@@ -479,6 +478,36 @@ async def shell(
         repo=repo,
     )
     return Page(api, me, repos, repo)
+
+
+# Rail entries that can carry a count, and each page's badges (by client id), so a page can
+# update them in place (`refresh_badges`) instead of waiting for a reload.
+BADGED = ("/review",)
+_RAIL_BADGES: dict[str, dict[str, ui.badge]] = {}
+
+
+def rail_badges(client: Client) -> dict[str, ui.badge]:
+    if client.id not in _RAIL_BADGES:
+        _RAIL_BADGES[client.id] = {}
+        client.on_delete(lambda: _RAIL_BADGES.pop(client.id, None))
+    return _RAIL_BADGES[client.id]
+
+
+def show_badge(badge: ui.badge, count: int) -> None:
+    badge.set_text(str(count))
+    badge.props(f'aria-label="{count} waiting"')
+    badge.set_visibility(count > 0)
+
+
+async def refresh_badges(api: EchoBookApi, client: Client | None = None) -> None:
+    """Count again and update this page's rail badges."""
+    shown = rail_badges(client or ui.context.client)
+    if not shown:
+        return
+    counts = await _badges(api)
+    for target, badge in shown.items():
+        if target in counts:
+            show_badge(badge, counts[target])
 
 
 async def _badges(api: EchoBookApi) -> dict[str, int]:

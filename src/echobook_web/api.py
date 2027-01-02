@@ -108,9 +108,9 @@ def _duration(seconds: int) -> str:
 # -- models ------------------------------------------------------------------------------------
 
 
-# Whether the server can hide a book from Continue (Sepiidae/echobook-server#87). Pages draw
-# the X on Continue cards only when this is true; turn it on once the server has the endpoint.
-CAN_HIDE_FROM_CONTINUE = False
+# Whether the server can hide a book from Continue (Sepiidae/echobook-server#87, in server 0.5).
+# Pages draw the X on Continue cards only when this is true.
+CAN_HIDE_FROM_CONTINUE = True
 
 
 @dataclass(frozen=True)
@@ -373,6 +373,8 @@ class Repo(BaseModel):
     dlna_active: bool
     my_permission: Permission
     created_at: datetime
+    # Uploads go straight into the library when their metadata is confident and unique.
+    auto_approve: bool = False
 
 
 class Share(BaseModel):
@@ -982,12 +984,14 @@ class EchoBookApi:
         description: str | None = None,
         path_template: str | None = None,
         dlna_enabled: bool | None = None,
+        auto_approve: bool | None = None,
     ) -> Repo:
         body = _body(
             name=name,
             description=description,
             path_template=path_template,
             dlna_enabled=dlna_enabled,
+            auto_approve=auto_approve,
         )
         return await self._send_json("PATCH", f"/repos/{repo_id}", body, Repo)
 
@@ -1192,7 +1196,7 @@ class EchoBookApi:
 
     async def hide_from_continue(self, book_id: uuid.UUID) -> None:
         """Take a book off the caller's Continue list, on every device, until there is new
-        progress on it. Needs Sepiidae/echobook-server#87: see `CAN_HIDE_FROM_CONTINUE`."""
+        progress on it (Sepiidae/echobook-server#87)."""
         await self._request("DELETE", f"/me/continue/{book_id}")
 
     @contextlib.asynccontextmanager
