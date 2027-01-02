@@ -651,7 +651,7 @@ wheels = [
 [[package]]
 name = "echobook-server"
 version = "0.4.0"
-source = { git = "https://github.com/Sepiidae/echobook-server?branch=main#d1a732af5e699ea9362eadfe662504fc856a6405" }
+source = { git = "https://github.com/Sepiidae/echobook-server?branch=main#95f645bb4d3832d81be9eb524c963242631ee400" }
 dependencies = [
     { name = "aiomysql" },
     { name = "aiosqlite" },

@@ -45,6 +45,7 @@ MANAGE = [
     ("Users", "manage_accounts", "/admin/users", True),
     ("Storage locations", "dns", "/admin/storage", True),
     ("Catalogs", "travel_explore", "/admin/catalogs", True),
+    ("Reading apps (OPDS)", "rss_feed", "/admin/opds", True),
 ]
 
 
