@@ -24,6 +24,7 @@ dev = [
     "mypy>=1.13",
     "echobook-server",
     "pyotp>=2.12.5",
+    "playwright>=1.49",
 ]
 
 [build-system]

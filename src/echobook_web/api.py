@@ -101,6 +101,11 @@ def _duration(seconds: int) -> str:
 # -- models ------------------------------------------------------------------------------------
 
 
+# Whether the server can hide a book from Continue (Sepiidae/echobook-server#87). Pages draw
+# the X on Continue cards only when this is true; turn it on once the server has the endpoint.
+CAN_HIDE_FROM_CONTINUE = False
+
+
 @dataclass(frozen=True)
 class ServerInfo:
     version: str
@@ -1132,6 +1137,11 @@ class EchoBookApi:
     async def delete_book(self, book_id: uuid.UUID) -> None:
         """Delete a book and its files (manage permission)."""
         await self._request("DELETE", f"/books/{book_id}")
+
+    async def hide_from_continue(self, book_id: uuid.UUID) -> None:
+        """Take a book off the caller's Continue list, on every device, until there is new
+        progress on it. Needs Sepiidae/echobook-server#87: see `CAN_HIDE_FROM_CONTINUE`."""
+        await self._request("DELETE", f"/me/continue/{book_id}")
 
     @contextlib.asynccontextmanager
     async def download(

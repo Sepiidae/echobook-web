@@ -62,21 +62,85 @@ def writable(repos: list[Repo]) -> list[Repo]:
     return [repo for repo in repos if repo.my_permission in ("write", "manage")]
 
 
-def cover(src: str | None, title: str, *, width: str = "120px") -> None:
-    """A cover, or a placeholder with the same shape. The image comes from this server's media
-    routes (the browser's session decides what it may see)."""
-    if src:
-        ui.image(src).props(f'alt="Cover of {_attr(title)}" fit=contain loading=lazy').style(
-            f"width: {width}; aspect-ratio: 2 / 3"
-        ).classes("rounded-borders")
+def initials(title: str) -> str:
+    """Up to two letters for a cover placeholder: "The Left Hand of Darkness" gives "LH"."""
+    words = [w for w in title.split() if w[:1].isalnum()]
+    skip = {"the", "a", "an", "le", "la", "les", "der", "die", "das", "el"}
+    if len(words) > 1 and words[0].lower() in skip:
+        words = words[1:]
+    return "".join(w[0] for w in words[:2]).upper() or "?"
+
+
+def percent(fraction: float | None) -> int | None:
+    """0 to 1 as a whole percentage, or None when there is nothing to show."""
+    if fraction is None or fraction <= 0:
+        return None
+    return max(1, min(100, round(fraction * 100)))
+
+
+def progress_bars(read: float | None = None, listened: float | None = None) -> None:
+    """Thin bars along the bottom of a cover, left to right: reading in the accent colour,
+    listening in the second one, each only when there is progress. One label says both, so a
+    screen reader hears it once and colour is never the only signal."""
+    bars = [
+        ("read", "eb-bar-read", percent(read)),
+        ("listened", "eb-bar-listen", percent(listened)),
+    ]
+    shown = [(words, kind, value) for words, kind, value in bars if value is not None]
+    if not shown:
         return
+    label = ", ".join(f"{words.capitalize()} {value}%" for words, _, value in shown)
     with (
         ui.element("div")
-        .classes("flex flex-center rounded-borders bg-grey-4")
-        .style(f"width: {width}; aspect-ratio: 2 / 3")
-        .props(f'role="img" aria-label="No cover for {_attr(title)}"')
+        .classes("eb-progress")
+        .props(f'role="img" aria-label="{label}"')
+        .mark("progress-bars")
     ):
-        ui.icon("menu_book", size="48px", color="grey-7").props('aria-hidden="true"')
+        for _, kind, value in shown:
+            with ui.element("div").classes(f"eb-bar {kind}").props('aria-hidden="true"'):
+                ui.element("div").style(f"width: {value}%")
+
+
+def cover(
+    src: str | None,
+    title: str,
+    *,
+    width: str = "120px",
+    square: bool = False,
+    progress: float | None = None,
+    listened: float | None = None,
+) -> ui.element:
+    """A cover in a box of fixed shape (2:3, or square for cards), the image fitted inside it
+    (letterboxed on the theme's surface), over a placeholder with the title's initials that
+    shows when there is no image or it won't load. The image comes from this server's media
+    routes (the browser's session decides what it may see) and loads lazily. `progress`
+    (reading) and `listened` (0 to 1) draw thin bars along the bottom."""
+    box = (
+        ui.element("div")
+        .classes("eb-cover " + ("eb-square" if square else "eb-portrait"))
+        .style(f"width: {width}")
+    )
+    with box:
+        # The initials are always there, under the image: a cover that is missing, broken or
+        # refused (a 404 from the media proxy) hides itself and leaves them showing.
+        _placeholder(title, labelled=not src)
+        if src:
+            image = ui.element("img").props(
+                f'src="{src}" alt="Cover of {_attr(title)}" loading="lazy" decoding="async"'
+            )
+            image.on("error", js_handler="(e) => { e.target.style.display = 'none'; }")
+        progress_bars(progress, listened)
+    return box
+
+
+def _placeholder(title: str, *, labelled: bool = True) -> None:
+    """The initials. Labelled for screen readers only when there is no image (which has its own
+    alt text): otherwise they would hear the cover twice."""
+    label = (
+        f'role="img" aria-label="No cover for {_attr(title)}"' if labelled else 'aria-hidden="true"'
+    )
+    with ui.element("div").classes("eb-initials").props(label):
+        ui.label(initials(title)).props('aria-hidden="true"')
 
 
 def _attr(text: str) -> str:

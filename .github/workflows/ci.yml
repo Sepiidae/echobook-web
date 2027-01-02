@@ -30,6 +30,8 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --locked
+      # Chromium for the layout guard (tests/test_layout.py, Playwright, Apache-2.0).
+      - run: uv run playwright install --with-deps chromium
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run mypy
