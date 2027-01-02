@@ -24,7 +24,19 @@ from ..api import (
     Repo,
 )
 from ..config import Settings
-from ..shell import Page, confirm, fetch, human_bytes, icon_button, modal, section, shell
+from ..shell import (
+    Page,
+    choose_repo,
+    confirm,
+    fetch,
+    human_bytes,
+    icon_button,
+    modal,
+    section,
+    shell,
+    toolbar,
+)
+from .cards import book_tile, cover_url, grid, zoom_control
 from .widgets import (
     FORMATS,
     ROLE_NAMES,
@@ -34,6 +46,7 @@ from .widgets import (
     cover,
     duration,
     guarded,
+    initials,
     people_text,
 )
 
@@ -62,48 +75,6 @@ def file_url(book_id: uuid.UUID, file_id: uuid.UUID, *, download: bool = False) 
     return f"/media/books/{book_id}/files/{file_id}" + ("?download=true" if download else "")
 
 
-def cover_url(book: Book, size: str = "thumbnail") -> str | None:
-    return f"/media/books/{book.id}/cover?size={size}" if book.has_cover else None
-
-
-async def repo_index(api: EchoBookApi) -> None:
-    """The repos you can browse, for the Library home page."""
-    repos = await fetch(api.repos())
-    if repos is None:
-        return
-    with ui.column().classes("w-full q-pa-md gap-2"):
-        ui.label("Your libraries").classes("text-h6")
-        if not repos:
-            ui.label("No repositories yet. Create one under Repositories.")
-            ui.link("Repositories", "/repos")
-            return
-        with ui.row().classes("w-full gap-4"):
-            for repo in repos:
-                with (
-                    ui.card()
-                    .classes("cursor-pointer")
-                    .style("min-width: 220px")
-                    .on("click", lambda r=repo: ui.navigate.to(f"/library/{r.id}"))
-                    .mark(f"library-{repo.id}")
-                ):
-                    ui.link(repo.name, f"/library/{repo.id}").classes("text-subtitle1")
-                    if repo.description:
-                        ui.label(repo.description).classes("text-caption")
-
-
-def _tabs(repo: Repo, current: str) -> None:
-    with ui.row().classes("items-center gap-2").props('role="navigation" aria-label="Library"'):
-        for key, label, target in (
-            ("books", "Books", f"/library/{repo.id}"),
-            ("authors", "Authors", f"/library/{repo.id}/authors"),
-            ("series", "Series", f"/library/{repo.id}/series"),
-        ):
-            button = ui.button(label, on_click=lambda t=target: ui.navigate.to(t))
-            button.props("unelevated" if key == current else "flat")
-            if key == current:
-                button.props('aria-current="page"')
-
-
 async def _repo(api: EchoBookApi, repo_id: str) -> Repo | None:
     key = _uuid(repo_id)
     repo = await fetch(api.repo(key)) if key else None
@@ -114,42 +85,39 @@ async def _repo(api: EchoBookApi, repo_id: str) -> Repo | None:
     return repo
 
 
-def book_card(book: Book, *, grid: bool) -> None:
+def book_row(book: Book) -> None:
+    """One book in the list view: a row of fixed height, the text cut to one line each."""
     authors = people_text(book.contributors)
     series = ""
     if book.series:
         series = book.series.name + (
             f" #{book.series.index:g}" if book.series.index is not None else ""
         )
-    if grid:
-        with (
-            ui.card()
-            .classes("cursor-pointer q-pa-sm")
-            .style("width: 160px")
-            .on("click", lambda: ui.navigate.to(f"/books/{book.id}"))
-            .props(f'role="listitem" aria-label="{book.title.replace(chr(34), chr(39))}"')
-            .mark(f"book-{book.id}")
-        ):
-            cover(cover_url(book), book.title, width="144px")
-            ui.link(book.title, f"/books/{book.id}").classes("text-subtitle2 ellipsis-2-lines")
-            if authors:
-                ui.label(authors).classes("text-caption ellipsis")
-            ui.label(" · ".join(f.upper() for f in book.formats)).classes("text-caption")
-        return
     with (
         ui.item(on_click=lambda: ui.navigate.to(f"/books/{book.id}"))
-        .props('clickable role="listitem"')
+        .props(f'clickable role="listitem" aria-label="{book.title.replace(chr(34), chr(39))}"')
+        .classes("eb-list-row")
         .mark(f"book-{book.id}")
     ):
         with ui.item_section().props("avatar"):
-            cover(cover_url(book), book.title, width="48px")
+            cover(cover_url(book), book.title, width="48px", square=True)
         with ui.item_section():
-            ui.item_label(book.title)
+            ui.item_label(book.title).classes("eb-ellipsis text-weight-medium")
             ui.item_label(
                 " · ".join(p for p in (authors, series, duration(book.duration_ms)) if p)
-            ).props("caption")
-        with ui.item_section().props("side"):
+            ).props("caption").classes("eb-ellipsis")
+        with ui.item_section().props("side").classes("gt-xs"):
             ui.label(" · ".join(f.upper() for f in book.formats)).classes("text-caption")
+
+
+def _overflow_menu(repo: Repo) -> None:
+    """The ⋮ at the end of the toolbar strip."""
+    more = icon_button("more_vert", "More", lambda: None).mark("more")
+    with more, ui.menu().props("auto-close"):
+        ui.menu_item("Upload books", lambda: ui.navigate.to("/upload"))
+        ui.menu_item("Authors", lambda: ui.navigate.to(f"/library/{repo.id}/authors"))
+        ui.menu_item("Series", lambda: ui.navigate.to(f"/library/{repo.id}/series"))
+        ui.menu_item("Library settings", lambda: ui.navigate.to(f"/repos/{repo.id}"))
 
 
 def register(settings: Settings) -> None:
@@ -164,7 +132,7 @@ def register(settings: Settings) -> None:
         page_number: int = 1,
         view: str = "grid",
     ) -> RedirectResponse | None:
-        page = await shell(settings, "Library")
+        page = await shell(settings, "Library", repo_id=repo_id)
         if not isinstance(page, Page):
             return page
         api = page.api
@@ -189,123 +157,133 @@ def register(settings: Settings) -> None:
             str(s.id): f"{s.name} ({s.books})" for s in (all_series.items if all_series else [])
         }
         format_options = {"": "Any format"} | {f: f.upper() for f in FORMATS}
+        chip = "dense outlined rounded options-dense hide-bottom-space"
 
-        with ui.column().classes("w-full q-pa-md gap-4"):
-            with ui.row().classes("w-full items-center gap-2"):
-                ui.label(repo.name).classes("text-h5")
-                ui.space()
-                _tabs(repo, "books")
-            with ui.row().classes("w-full items-end gap-2"):
-                search = (
-                    ui.input("Search titles and people", value=state["q"])
-                    .classes("col-12 col-sm-4")
-                    .props("clearable type=search")
-                    .mark("search")
-                )
-                by_author = (
-                    ui.select(author_options, value=state["author"], label="Author")
-                    .classes("col")
-                    .props("options-dense")
-                    .mark("filter-author")
-                )
-                by_series = (
-                    ui.select(series_options, value=state["series"], label="Series")
-                    .classes("col")
-                    .props("options-dense")
-                    .mark("filter-series")
-                )
-                by_format = (
-                    ui.select(format_options, value=state["format"], label="Format")
-                    .classes("col")
-                    .mark("filter-format")
-                )
-                order = (
-                    ui.select(SORTS, value=state["sort"], label="Sort").classes("col").mark("sort")
-                )
-                layout = ui.toggle({True: "Grid", False: "List"}, value=state["grid"]).mark(
-                    "layout"
-                )
+        with toolbar(repo.name):
+            count = ui.label("").classes("text-caption").props('aria-live="polite"')
+            ui.space()
+            search = (
+                ui.input(placeholder="Search titles and people", value=state["q"])
+                .classes("eb-filter")
+                .style("width: 220px; max-width: 100%")
+                .props(f'{chip} clearable type=search aria-label="Search this library"')
+                .mark("search")
+            )
+            layout = (
+                ui.toggle({True: "Grid", False: "List"}, value=state["grid"])
+                .props('dense no-caps rounded aria-label="Show as"')
+                .mark("layout")
+            )
+            _overflow_menu(repo)
+        with (
+            ui.row()
+            .classes("w-full items-center gap-2")
+            .props('role="group" aria-label="Sort and filter"')
+        ):
+            order = (
+                ui.select(SORTS, value=state["sort"], label="Sort")
+                .props(chip)
+                .classes("eb-filter-select")
+                .mark("sort")
+            )
+            by_author = (
+                ui.select(author_options, value=state["author"], label="Author")
+                .props(chip)
+                .classes("eb-filter-select")
+                .mark("filter-author")
+            )
+            by_series = (
+                ui.select(series_options, value=state["series"], label="Series")
+                .props(chip)
+                .classes("eb-filter-select")
+                .mark("filter-series")
+            )
+            by_format = (
+                ui.select(format_options, value=state["format"], label="Format")
+                .props(chip)
+                .classes("eb-filter-select")
+                .mark("filter-format")
+            )
 
-            @ui.refreshable
-            async def results() -> None:
-                sort_value: BookSort = state["sort"]
-                found = await fetch(
-                    api.books(
-                        repo.id,
-                        q=state["q"] or None,
-                        author_id=_uuid(state["author"]),
-                        series_id=_uuid(state["series"]),
-                        format=state["format"] or None,
-                        sort=sort_value,
-                        limit=PAGE_SIZE,
-                        offset=(state["page"] - 1) * PAGE_SIZE,
-                    )
+        @ui.refreshable
+        async def results() -> None:
+            sort_value: BookSort = state["sort"]
+            found = await fetch(
+                api.books(
+                    repo.id,
+                    q=state["q"] or None,
+                    author_id=_uuid(state["author"]),
+                    series_id=_uuid(state["series"]),
+                    format=state["format"] or None,
+                    sort=sort_value,
+                    limit=PAGE_SIZE,
+                    offset=(state["page"] - 1) * PAGE_SIZE,
                 )
-                if found is None:
-                    return
-                if not found.items:
-                    filtered = any(state[k] for k in ("q", "author", "series", "format"))
-                    ui.label(
-                        "No books match." if filtered else "No books here yet. Upload some!"
-                    ).mark("no-books")
-                    if not filtered:
-                        ui.link("Upload", "/upload")
-                    return
-                ui.label(f"{found.total} book{'s' if found.total != 1 else ''}").classes(
-                    "text-caption"
-                ).props('aria-live="polite"')
-                if state["grid"]:
-                    with ui.row().classes("w-full gap-3").props('role="list" aria-label="Books"'):
-                        for book in found.items:
-                            book_card(book, grid=True)
-                else:
-                    with (
-                        ui.list()
-                        .classes("w-full")
-                        .props('separator role="list" aria-label="Books"')
-                    ):
-                        for book in found.items:
-                            book_card(book, grid=False)
-                pages = (found.total + PAGE_SIZE - 1) // PAGE_SIZE
-                if pages > 1:
-                    ui.pagination(
-                        1, pages, direction_links=True, value=state["page"], on_change=turn
-                    ).props('aria-label="Pages"').mark("pages")
+            )
+            if found is None:
+                return
+            count.text = f"{found.total} book{'s' if found.total != 1 else ''}"
+            if not found.items:
+                filtered = any(state[k] for k in ("q", "author", "series", "format"))
+                ui.label("No books match." if filtered else "No books here yet. Upload some!").mark(
+                    "no-books"
+                )
+                if not filtered:
+                    ui.link("Upload", "/upload")
+                return
+            if state["grid"]:
+                with grid("Books"):
+                    for book in found.items:
+                        book_tile(book)
+            else:
+                with ui.list().classes("w-full").props('separator role="list" aria-label="Books"'):
+                    for book in found.items:
+                        book_row(book)
+            pages = (found.total + PAGE_SIZE - 1) // PAGE_SIZE
+            if pages > 1:
+                ui.pagination(
+                    1,
+                    pages,
+                    direction_links=True,
+                    value=state["page"],
+                    on_change=turn,
+                ).props('max-pages=5 aria-label="Pages"').classes("self-center").mark("pages")
 
-            def setter(name: str, reset: bool = True) -> Any:
-                def change(event: Any) -> None:
-                    value = event.value
-                    state[name] = value if isinstance(value, bool) else str(value or "")
-                    if reset:
-                        state["page"] = 1
-                    results.refresh()
-
-                return change
-
-            def turn(event: Any) -> None:
-                state["page"] = int(event.value)
+        def setter(name: str, reset: bool = True) -> Any:
+            def change(event: Any) -> None:
+                value = event.value
+                state[name] = value if isinstance(value, bool) else str(value or "")
+                if reset:
+                    state["page"] = 1
                 results.refresh()
 
-            def do_search() -> None:
-                state["q"] = str(search.value or "").strip()
-                state["page"] = 1
-                results.refresh()
+            return change
 
-            search.on("keydown.enter", do_search)
-            search.on("clear", do_search)
-            with search.add_slot("append"):
-                icon_button("search", "Search", do_search).mark("do-search")
-            by_author.on_value_change(setter("author"))
-            by_series.on_value_change(setter("series"))
-            by_format.on_value_change(setter("format"))
-            order.on_value_change(setter("sort"))
-            layout.on_value_change(setter("grid", reset=False))
-            await results()
+        def turn(event: Any) -> None:
+            state["page"] = int(event.value)
+            results.refresh()
+
+        def do_search() -> None:
+            state["q"] = str(search.value or "").strip()
+            state["page"] = 1
+            results.refresh()
+
+        search.on("keydown.enter", do_search)
+        search.on("clear", do_search)
+        with search.add_slot("prepend"):
+            icon_button("search", "Search", do_search).mark("do-search")
+        by_author.on_value_change(setter("author"))
+        by_series.on_value_change(setter("series"))
+        by_format.on_value_change(setter("format"))
+        order.on_value_change(setter("sort"))
+        layout.on_value_change(setter("grid", reset=False))
+        await results()
+        zoom_control()
         return None
 
     @ui.page("/library/{repo_id}/authors")
     async def authors_page(repo_id: str, role: str = "") -> RedirectResponse | None:
-        page = await shell(settings, "Authors")
+        page = await shell(settings, "Authors", repo_id=repo_id)
         if not isinstance(page, Page):
             return page
         api = page.api
@@ -313,52 +291,61 @@ def register(settings: Settings) -> None:
         if repo is None:
             return None
         state: dict[str, str] = {"role": role if role in CONTRIBUTOR_ROLES else ""}
-        with ui.column().classes("w-full q-pa-md gap-4"):
-            with ui.row().classes("w-full items-center gap-2"):
-                ui.label(f"{repo.name}: people").classes("text-h5")
-                ui.space()
-                _tabs(repo, "authors")
-            roles = {"": "Any role"} | {r: ROLE_NAMES[r] for r in CONTRIBUTOR_ROLES}
-            chooser = ui.select(roles, value=state["role"], label="Role").classes("w-48")
+        roles = {"": "Any role"} | {r: ROLE_NAMES[r] for r in CONTRIBUTOR_ROLES}
+        with toolbar(f"{repo.name}: people"):
+            ui.space()
+            chooser = (
+                ui.select(roles, value=state["role"], label="Role")
+                .props("dense outlined rounded options-dense hide-bottom-space")
+                .style("width: 160px")
+            )
+            _overflow_menu(repo)
 
-            @ui.refreshable
-            async def listing() -> None:
-                chosen = next((r for r in CONTRIBUTOR_ROLES if r == state["role"]), None)
-                found = await fetch(api.authors(repo.id, role=chosen, limit=500))
-                if found is None:
-                    return
-                if not found.items:
-                    ui.label("No one yet.")
-                    return
-                with ui.list().classes("w-full").props("separator"):
-                    for person in found.items:
-                        with (
-                            ui.item(
-                                on_click=lambda p=person: ui.navigate.to(
-                                    f"/library/{repo.id}?author={p.id}"
-                                )
+        @ui.refreshable
+        async def listing() -> None:
+            chosen = next((r for r in CONTRIBUTOR_ROLES if r == state["role"]), None)
+            found = await fetch(api.authors(repo.id, role=chosen, limit=500))
+            if found is None:
+                return
+            if not found.items:
+                ui.label("No one yet.")
+                return
+            with ui.list().classes("w-full").props("separator"):
+                for person in found.items:
+                    with (
+                        ui.item(
+                            on_click=lambda p=person: ui.navigate.to(
+                                f"/library/{repo.id}?author={p.id}"
                             )
-                            .props("clickable")
-                            .mark(f"author-{person.id}")
-                        ):
-                            with ui.item_section():
-                                ui.item_label(person.name)
-                                if person.sort_name and person.sort_name != person.name:
-                                    ui.item_label(person.sort_name).props("caption")
-                            with ui.item_section().props("side"):
-                                ui.label(f"{person.books} book{'s' if person.books != 1 else ''}")
+                        )
+                        .props("clickable")
+                        .classes("eb-list-row")
+                        .mark(f"author-{person.id}")
+                    ):
+                        with ui.item_section().props("avatar"):
+                            ui.avatar(
+                                initials(person.name), color="primary", text_color="white"
+                            ).props('aria-hidden="true"')
+                        with ui.item_section():
+                            ui.item_label(person.name).classes("eb-ellipsis")
+                            if person.sort_name and person.sort_name != person.name:
+                                ui.item_label(person.sort_name).props("caption").classes(
+                                    "eb-ellipsis"
+                                )
+                        with ui.item_section().props("side"):
+                            ui.label(f"{person.books} book{'s' if person.books != 1 else ''}")
 
-            def change(event: Any) -> None:
-                state["role"] = str(event.value or "")
-                listing.refresh()
+        def change(event: Any) -> None:
+            state["role"] = str(event.value or "")
+            listing.refresh()
 
-            chooser.on_value_change(change)
-            await listing()
+        chooser.on_value_change(change)
+        await listing()
         return None
 
     @ui.page("/library/{repo_id}/series")
     async def series_page(repo_id: str) -> RedirectResponse | None:
-        page = await shell(settings, "Series")
+        page = await shell(settings, "Series", repo_id=repo_id)
         if not isinstance(page, Page):
             return page
         api = page.api
@@ -366,31 +353,34 @@ def register(settings: Settings) -> None:
         if repo is None:
             return None
         found = await fetch(api.series(repo.id, limit=500))
-        with ui.column().classes("w-full q-pa-md gap-4"):
-            with ui.row().classes("w-full items-center gap-2"):
-                ui.label(f"{repo.name}: series").classes("text-h5")
-                ui.space()
-                _tabs(repo, "series")
-            if found is None:
-                return None
-            if not found.items:
-                ui.label("No series yet.")
-                return None
-            with ui.list().classes("w-full").props("separator"):
-                for one in found.items:
-                    with (
-                        ui.item(
-                            on_click=lambda s=one: ui.navigate.to(
-                                f"/library/{repo.id}?series={s.id}&sort=series"
-                            )
+        with toolbar(f"{repo.name}: series"):
+            ui.space()
+            _overflow_menu(repo)
+        if found is None:
+            return None
+        if not found.items:
+            ui.label("No series yet.")
+            return None
+        with ui.list().classes("w-full").props("separator"):
+            for one in found.items:
+                with (
+                    ui.item(
+                        on_click=lambda s=one: ui.navigate.to(
+                            f"/library/{repo.id}?series={s.id}&sort=series"
                         )
-                        .props("clickable")
-                        .mark(f"series-{one.id}")
-                    ):
-                        with ui.item_section():
-                            ui.item_label(one.name)
-                        with ui.item_section().props("side"):
-                            ui.label(f"{one.books} book{'s' if one.books != 1 else ''}")
+                    )
+                    .props("clickable")
+                    .classes("eb-list-row")
+                    .mark(f"series-{one.id}")
+                ):
+                    with ui.item_section().props("avatar"):
+                        ui.icon("collections_bookmark", size="28px").classes("text-primary").props(
+                            'aria-hidden="true"'
+                        )
+                    with ui.item_section():
+                        ui.item_label(one.name).classes("eb-ellipsis")
+                    with ui.item_section().props("side"):
+                        ui.label(f"{one.books} book{'s' if one.books != 1 else ''}")
         return None
 
     @ui.page("/books/{book_id}")
@@ -406,6 +396,7 @@ def register(settings: Settings) -> None:
                 ui.label("This book doesn't exist, or it isn't shared with you.")
                 ui.link("Library", "/")
             return None
+        choose_repo(book.repo_id)
         repo = await fetch(api.repo(book.repo_id))
         permission = repo.my_permission if repo else "read"
         BookView(api, book, permission).build()
@@ -421,8 +412,8 @@ class BookView:
         self.editing = False
 
     def build(self) -> None:
-        with ui.column().classes("w-full q-pa-md gap-4") as self.area:
-            ui.link("Back to the library", f"/library/{self.book.repo_id}")
+        with ui.column().classes("w-full gap-4") as self.area:
+            ui.link("Back to the library", f"/library/{self.book.repo_id}").classes("text-body2")
             self.info = ui.column().classes("w-full gap-4")
             self.jobs = ui.column().classes("w-full")
             self.draw()
@@ -431,23 +422,27 @@ class BookView:
         book = self.book
         self.info.clear()
         with self.info:
-            with ui.row().classes("w-full items-start gap-6"):
-                cover(cover_url(book, "original"), book.title, width="200px")
-                with ui.column().classes("col gap-1"):
-                    ui.label(book.title).classes("text-h4").mark("book-title")
+            with ui.element("div").classes("eb-book"):
+                cover(cover_url(book, "original"), book.title, width="100%")
+                with ui.column().classes("gap-2 min-w-0"):
+                    ui.label(book.title).classes("eb-book-title").props(
+                        'role="heading" aria-level="1"'
+                    ).mark("book-title")
                     if book.subtitle:
-                        ui.label(book.subtitle).classes("text-subtitle1")
+                        ui.label(book.subtitle).classes("text-subtitle1 eb-muted")
                     for role in CONTRIBUTOR_ROLES:
                         people = [p for p in book.contributors if p.role == role]
                         if not people:
                             continue
-                        with ui.row().classes("items-center gap-1"):
-                            ui.label(f"{ROLE_NAMES[role]}{'s' if len(people) > 1 else ''}:")
+                        with ui.row().classes("items-center gap-x-2 gap-y-0"):
+                            ui.label(f"{ROLE_NAMES[role]}{'s' if len(people) > 1 else ''}").classes(
+                                "eb-muted"
+                            )
                             for person in people:
                                 ui.link(person.name, f"/library/{book.repo_id}?author={person.id}")
                     if book.series:
-                        with ui.row().classes("items-center gap-1"):
-                            ui.label("Series:")
+                        with ui.row().classes("items-center gap-x-2 gap-y-0"):
+                            ui.label("Series").classes("eb-muted")
                             index = (
                                 f" #{book.series.index:g}" if book.series.index is not None else ""
                             )
@@ -455,24 +450,6 @@ class BookView:
                                 f"{book.series.name}{index}",
                                 f"/library/{book.repo_id}?series={book.series.id}&sort=series",
                             )
-                    facts = [
-                        ("Published", book.published),
-                        ("Publisher", book.publisher),
-                        ("Language", book.language),
-                        ("Length", duration(book.duration_ms)),
-                        ("Status", None if book.status == "ready" else book.status),
-                    ]
-                    for name, value in facts:
-                        if value:
-                            ui.label(f"{name}: {value}").classes("text-body2")
-                    if book.identifiers:
-                        ui.label(
-                            " · ".join(f"{k.upper()} {v}" for k, v in book.identifiers.items())
-                        ).classes("text-caption")
-                    if book.subjects:
-                        with ui.row().classes("gap-1"):
-                            for subject in book.subjects:
-                                ui.chip(subject).props("dense outline")
                     with ui.row().classes("gap-2 q-mt-sm"):
                         readable = [f for f in book.files if not f.is_audio]
                         if readable:
@@ -491,6 +468,23 @@ class BookView:
                             ui.button("Delete", icon="delete", on_click=self.delete).props(
                                 "flat color=negative"
                             ).mark("delete-book")
+                    facts = [
+                        ("Published", book.published),
+                        ("Publisher", book.publisher),
+                        ("Language", book.language),
+                        ("Length", duration(book.duration_ms)),
+                        ("Formats", " · ".join(f.upper() for f in book.formats)),
+                        ("Status", None if book.status == "ready" else book.status),
+                    ] + [(k.upper(), v) for k, v in book.identifiers.items()]
+                    with ui.element("div").classes("eb-facts q-mt-sm text-body2").mark("facts"):
+                        for name, value in facts:
+                            if value:
+                                ui.label(name)
+                                ui.label(value)
+                    if book.subjects:
+                        with ui.row().classes("gap-1"):
+                            for subject in book.subjects:
+                                ui.chip(subject).props("dense").classes("eb-chip")
             if book.description:
                 with section("Description"):
                     # Shown as text, never as HTML: descriptions come from uploaded files.
@@ -498,39 +492,34 @@ class BookView:
             audio = [f for f in book.files if f.is_audio]
             if audio:
                 Player(book, audio)
-            with section("Files"):
-                ui.table(
-                    columns=[
-                        {"name": "name", "label": "File", "field": "name", "align": "left"},
-                        {"name": "format", "label": "Format", "field": "format", "align": "left"},
-                        {"name": "size", "label": "Size", "field": "size", "align": "right"},
-                        {"name": "length", "label": "Length", "field": "length", "align": "right"},
-                        {"name": "get", "label": "", "field": "url", "align": "right"},
-                    ],
-                    rows=[
-                        {
-                            "id": str(f.id),
-                            "name": f.name.rsplit("/", 1)[-1],
-                            "format": f.format.upper(),
-                            "size": human_bytes(f.size),
-                            "length": duration(f.duration_ms)
-                            or (f"{f.page_count} pages" if f.page_count else ""),
-                            "url": file_url(book.id, f.id, download=True),
-                        }
-                        for f in book.files
-                    ],
-                    row_key="id",
-                ).props("flat dense wrap-cells").classes("w-full").add_slot(
-                    "body-cell-get",
-                    r"""
-                    <q-td :props="props">
-                      <q-btn flat dense round icon="download" :href="props.value"
-                             :aria-label="'Download ' + props.row.name">
-                        <q-tooltip>Download</q-tooltip>
-                      </q-btn>
-                    </q-td>
-                    """,
-                )
+            with section("Files"), ui.list().classes("w-full").props("separator").mark("files"):
+                for f in book.files:
+                    name = f.name.rsplit("/", 1)[-1]
+                    length = duration(f.duration_ms) or (
+                        f"{f.page_count} pages" if f.page_count else ""
+                    )
+                    with ui.item().classes("eb-file-row q-px-none").mark(f"file-{f.id}"):
+                        with ui.item_section().props("avatar"):
+                            ui.icon("headphones" if f.is_audio else "description").classes(
+                                "text-primary"
+                            ).props('aria-hidden="true"')
+                        with ui.item_section():
+                            ui.item_label(name).classes("eb-ellipsis").props(
+                                f'title="{name.replace(chr(34), chr(39))}"'
+                            )
+                            ui.item_label(
+                                " · ".join(
+                                    p for p in (f.format.upper(), human_bytes(f.size), length) if p
+                                )
+                            ).props("caption")
+                        with ui.item_section().props("side"):
+                            label = name.replace('"', "")
+                            download = ui.button(icon="download").props(
+                                f'flat round dense aria-label="Download {label}"'
+                                f' href="{file_url(book.id, f.id, download=True)}"'
+                            )
+                            with download:
+                                ui.tooltip("Download")
 
     # editing --------------------------------------------------------------------------------
 

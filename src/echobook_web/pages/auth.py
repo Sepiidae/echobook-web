@@ -3,13 +3,14 @@
 from fastapi.responses import RedirectResponse
 from nicegui import ui
 
+from .. import theme
 from ..api import ApiError, EchoBookApi
 from ..config import Settings
-from ..shell import THEME, notify_error, safe_next, session_api
+from ..shell import notify_error, safe_next, session_api
 
 
 def _card(title: str) -> ui.card:
-    ui.colors(**THEME)
+    theme.apply()
     ui.page_title(f"{title} · EchoBook")
     with ui.column().classes("w-full items-center q-pa-md"):
         card = ui.card().classes("w-full").style("max-width: 420px")

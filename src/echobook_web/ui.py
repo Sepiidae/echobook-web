@@ -6,10 +6,9 @@ from fastapi.responses import RedirectResponse
 from nicegui import ui
 
 # Ingest and library (M2).
-from . import media
-from .api import ApiError
+from . import media, theme
 from .config import Settings
-from .pages import account, auth, discover, orgs, repos, review, storage, upload, users
+from .pages import account, auth, discover, home, orgs, repos, review, storage, upload, users
 from .pages import library as library_pages
 from .pages.jobs import register as register_jobs
 from .shell import Page, shell
@@ -31,6 +30,7 @@ def placeholder(settings: Settings, title: str, text: str) -> PageFunction:
 
 
 def register(settings: Settings) -> None:
+    theme.setup()
     auth.register(settings)
     for module in (account, users, orgs, storage, repos):
         module.register(settings)
@@ -40,21 +40,8 @@ def register(settings: Settings) -> None:
     for module in (upload, review, library_pages, discover):
         module.register(settings)
 
-    @ui.page("/")
-    async def library() -> RedirectResponse | None:
-        page = await shell(settings, "Library")
-        if not isinstance(page, Page):
-            return page
-        with ui.card().classes("w-full"):
-            ui.label(f"Welcome, {page.me.label}").classes("text-h5")
-            status = ui.label("Checking the server…").classes("text-caption")
-        try:
-            info = await page.api.server_info()
-            status.text = f"Server {info.version}" + ("" if info.compatible else " (update needed)")
-        except ApiError as exc:
-            status.text = f"Server unreachable: {exc.message}"
-        await library_pages.repo_index(page.api)  # M2
-        return None
+    # Home and search (the shelves).
+    home.register(settings)
 
     pages = {
         "/sharing": ("Sharing", "Share repositories with people, groups and devices (DLNA, OPDS)."),

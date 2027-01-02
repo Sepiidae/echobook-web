@@ -62,21 +62,65 @@ def writable(repos: list[Repo]) -> list[Repo]:
     return [repo for repo in repos if repo.my_permission in ("write", "manage")]
 
 
-def cover(src: str | None, title: str, *, width: str = "120px") -> None:
-    """A cover, or a placeholder with the same shape. The image comes from this server's media
-    routes (the browser's session decides what it may see)."""
-    if src:
-        ui.image(src).props(f'alt="Cover of {_attr(title)}" fit=contain loading=lazy').style(
-            f"width: {width}; aspect-ratio: 2 / 3"
-        ).classes("rounded-borders")
-        return
+def initials(title: str) -> str:
+    """Up to two letters for a cover placeholder: "The Left Hand of Darkness" gives "LH"."""
+    words = [w for w in title.split() if w[:1].isalnum()]
+    skip = {"the", "a", "an", "le", "la", "les", "der", "die", "das", "el"}
+    if len(words) > 1 and words[0].lower() in skip:
+        words = words[1:]
+    return "".join(w[0] for w in words[:2]).upper() or "?"
+
+
+def cover(
+    src: str | None,
+    title: str,
+    *,
+    width: str = "120px",
+    square: bool = False,
+    progress: float | None = None,
+) -> ui.element:
+    """A cover in a box of fixed shape (2:3, or square for cards), the image fitted inside it
+    (letterboxed on the theme's surface), or a placeholder with the title's initials. The image
+    comes from this server's media routes (the browser's session decides what it may see) and
+    loads lazily. `progress` (0 to 1) draws a bar along the bottom."""
+    box = (
+        ui.element("div")
+        .classes("eb-cover " + ("eb-square" if square else "eb-portrait"))
+        .style(f"width: {width}")
+    )
+    with box:
+        if src:
+            ui.image(src).props(
+                f'alt="Cover of {_attr(title)}" fit=contain loading=lazy no-spinner'
+            ).classes("absolute-full")
+        else:
+            with (
+                ui.element("div")
+                .classes("eb-initials")
+                .props(f'role="img" aria-label="No cover for {_attr(title)}"')
+            ):
+                ui.label(initials(title)).props('aria-hidden="true"')
+        if progress is not None and progress > 0:
+            percent = max(0, min(100, round(progress * 100)))
+            with (
+                ui.element("div")
+                .classes("eb-progress")
+                .props(
+                    f'role="progressbar" aria-valuenow="{percent}" aria-valuemin="0" '
+                    f'aria-valuemax="100" aria-label="{percent}% done"'
+                )
+            ):
+                ui.element("div").style(f"width: {percent}%")
+    return box
+
+
+def _placeholder(title: str) -> None:
     with (
         ui.element("div")
-        .classes("flex flex-center rounded-borders bg-grey-4")
-        .style(f"width: {width}; aspect-ratio: 2 / 3")
+        .classes("eb-initials")
         .props(f'role="img" aria-label="No cover for {_attr(title)}"')
     ):
-        ui.icon("menu_book", size="48px", color="grey-7").props('aria-hidden="true"')
+        ui.label(initials(title)).props('aria-hidden="true"')
 
 
 def _attr(text: str) -> str:

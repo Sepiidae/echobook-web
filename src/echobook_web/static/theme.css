@@ -1,0 +1,177 @@
+/* EchoBook theme: every colour and the shared layout classes. See theme.py. */
+body.body--dark {
+  color-scheme: dark;
+  --eb-bg: #111315;            /* the page: near-black charcoal */
+  --eb-surface-1: #171a1d;     /* top bar and rail */
+  --eb-surface-2: #1d2124;     /* cards, panels */
+  --eb-surface-3: #262b2f;     /* menus, dialogs, hover */
+  --eb-surface-4: #30363b;     /* cover placeholders, chips */
+  --eb-outline: #3b4247;
+  --eb-on-surface: #e7e9ea;
+  --eb-on-surface-variant: #aab1b7;
+  --eb-primary: #5fd4c4;       /* EchoBook teal, tone 80 */
+  --eb-on-primary: #00382f;
+  --eb-primary-container: #0f4d45;
+  --eb-on-primary-container: #a6f2e4;
+  --eb-secondary: #b1ccc6;
+  --eb-accent: #a9c7ff;
+  --eb-positive: #7fd99a;
+  --eb-negative: #ffb4ab;
+  --eb-info: #8fcdff;
+  --eb-warning: #f4c45a;
+  --eb-on-brand: #0e1413;
+  --eb-dark: var(--eb-surface-2);
+  --eb-dark-page: var(--eb-bg);
+}
+body.body--light {
+  color-scheme: light;
+  --eb-bg: #f5f7f7;
+  --eb-surface-1: #ecf1f0;
+  --eb-surface-2: #ffffff;
+  --eb-surface-3: #e3e9e8;
+  --eb-surface-4: #d5dddc;
+  --eb-outline: #bfc9c7;
+  --eb-on-surface: #161d1c;
+  --eb-on-surface-variant: #3f4947;
+  --eb-primary: #006a5f;
+  --eb-on-primary: #ffffff;
+  --eb-primary-container: #9ff2e2;
+  --eb-on-primary-container: #00201c;
+  --eb-secondary: #4a635e;
+  --eb-accent: #415f91;
+  --eb-positive: #1b6e35;
+  --eb-negative: #ba1a1a;
+  --eb-info: #00629d;
+  --eb-warning: #775a00;
+  --eb-on-brand: #ffffff;
+  --eb-dark: var(--eb-surface-2);
+  --eb-dark-page: var(--eb-bg);
+}
+
+body { background: var(--eb-bg); color: var(--eb-on-surface); overflow-wrap: anywhere; }
+/* Tables keep words whole and scroll inside themselves instead. */
+.q-table { overflow-wrap: normal; }
+.q-card, .q-table__card, .q-table__container { background: var(--eb-surface-2); color: var(--eb-on-surface); }
+.q-menu, .q-dialog .q-card { background: var(--eb-surface-3); color: var(--eb-on-surface); }
+.q-card { box-shadow: none; border: 1px solid var(--eb-outline); border-radius: 12px; }
+.q-field__label, .q-item__label--caption, .text-caption { color: var(--eb-on-surface-variant); }
+.q-separator { background: var(--eb-outline); }
+.q-table, .q-table__card { background: transparent; }
+.q-table th { color: var(--eb-on-surface-variant); }
+.q-table tbody td { border-color: var(--eb-outline); }
+a { color: var(--eb-primary); }
+.eb-muted { color: var(--eb-on-surface-variant); }
+
+/* Filled accent colours: dark text on the light tones of the dark theme. */
+.body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning).text-white,
+.body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning) .text-white {
+  color: var(--eb-on-brand) !important;
+}
+
+/* Focus is always visible, on dark as on light. */
+:focus-visible { outline: 2px solid var(--eb-primary) !important; outline-offset: 2px; }
+.q-field--focused .q-field__control:after { border-color: var(--eb-primary); }
+
+/* Nothing scrolls the page sideways: flex children may shrink, and long words wrap. */
+.nicegui-content { min-width: 0; max-width: 100%; }
+.nicegui-row > *, .nicegui-column > *, .q-item__section { min-width: 0; }
+.nicegui-column > *, .nicegui-content > * { max-width: 100%; }
+.q-page-container, .q-page { max-width: 100vw; }
+.q-chip { max-width: 100%; }
+.q-chip__content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.eb-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.eb-scroll-x { overflow-x: auto; max-width: 100%; }
+
+/* -- shell ---------------------------------------------------------------------------------- */
+.q-header.eb-topbar { background: var(--eb-surface-1) !important; color: var(--eb-on-surface) !important;
+  border-bottom: 1px solid var(--eb-outline); }
+.q-header.eb-topbar { padding: 0; gap: 0; }
+.eb-topbar .q-btn { color: var(--eb-on-surface) !important; }
+.eb-topbar .q-toolbar { width: 100%; min-height: 56px; gap: 8px; padding: 0 8px; flex-wrap: nowrap; }
+.eb-brand { font-size: 1.15rem; font-weight: 600; letter-spacing: .01em; white-space: nowrap;
+  color: var(--eb-on-surface); text-decoration: none; display: flex; align-items: center; gap: 8px; }
+.eb-brand .q-icon { color: var(--eb-primary); }
+.eb-search { flex: 1 1 auto; max-width: 560px; min-width: 0; }
+.eb-search .q-field__control { background: var(--eb-surface-3); border-radius: 24px; }
+.eb-repo-button { max-width: 220px; min-width: 0; flex: 0 1 auto; }
+@media (max-width: 599px) { .eb-repo-button { max-width: 132px; } .q-header.eb-topbar { padding: 0; gap: 0; }
+.eb-topbar .q-btn { color: var(--eb-on-surface) !important; }
+.eb-topbar .q-toolbar { width: 100%; gap: 2px; padding: 0 4px; } }
+.eb-filter-select { flex: 1 1 150px; max-width: 220px; min-width: 0; }
+.eb-repo-button .q-btn__content { flex-wrap: nowrap; }
+.eb-repo-button .block { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.q-drawer.eb-rail-drawer { background: var(--eb-surface-1); border-right: 1px solid var(--eb-outline); }
+.eb-rail { display: flex; flex-direction: column; align-items: stretch; height: 100%; padding: 8px 4px; gap: 2px; }
+.eb-rail-item { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 8px;
+  color: var(--eb-on-surface-variant); text-decoration: none; border-radius: 12px; font-size: .72rem;
+  font-weight: 500; line-height: 1.1; text-align: center; position: relative; }
+.eb-rail-item .eb-rail-icon { width: 56px; height: 32px; border-radius: 16px; display: flex;
+  align-items: center; justify-content: center; position: relative; transition: background .15s; }
+.eb-rail-item:hover .eb-rail-icon { background: var(--eb-surface-3); }
+.eb-rail-item.eb-active { color: var(--eb-on-surface); }
+.eb-rail-item.eb-active .eb-rail-icon { background: var(--eb-primary-container); color: var(--eb-on-primary-container); }
+.eb-rail-item .q-badge { position: absolute; top: -2px; right: 6px; }
+.eb-rail-item.eb-disabled { opacity: .45; pointer-events: none; }
+.eb-rail-version { margin-top: auto; text-align: center; font-size: .68rem; color: var(--eb-on-surface-variant); padding: 8px 0; }
+
+/* The strip under the top bar: a page's title, sort and filter chips, and its menu. */
+.eb-toolbar { width: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  min-height: 48px; padding: 4px 0 8px; border-bottom: 1px solid var(--eb-outline); }
+.eb-toolbar .eb-title { font-size: 1.35rem; font-weight: 600; }
+.eb-chip.q-chip { background: var(--eb-surface-3); color: var(--eb-on-surface); border: 1px solid var(--eb-outline); }
+.eb-chip.q-chip.eb-on { background: var(--eb-primary-container); color: var(--eb-on-primary-container); border-color: transparent; }
+
+/* -- book cards: every one the same size ----------------------------------------------------- */
+body { --card: 160px; }
+.eb-grid { display: grid; width: 100%; gap: 20px 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--card), calc(50% - 8px)), 1fr)); }
+.eb-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: inherit;
+  text-decoration: none; border-radius: 10px; }
+.eb-card:hover .eb-cover { filter: brightness(1.08); }
+.eb-card-title { font-weight: 600; font-size: .9rem; line-height: 1.3rem; height: 1.3rem; margin-top: 6px; }
+.eb-card-sub { font-size: .8rem; line-height: 1.15rem; height: 1.15rem; color: var(--eb-on-surface-variant); }
+.eb-cover { position: relative; width: 100%; border-radius: 8px; overflow: hidden;
+  background: var(--eb-surface-4); flex: none; }
+.eb-cover.eb-square { aspect-ratio: 1 / 1; }
+.eb-cover.eb-portrait { aspect-ratio: 2 / 3; }
+.eb-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.eb-cover .eb-cover-fill { position: absolute; inset: -12px; background-size: cover; background-position: center;
+  filter: blur(14px) brightness(.55); }
+.eb-cover .eb-initials { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-weight: 700; letter-spacing: .04em; color: var(--eb-on-primary-container);
+  background: linear-gradient(135deg, var(--eb-primary-container), var(--eb-surface-4));
+  font-size: clamp(1rem, calc(var(--card) / 5), 3.5rem); }
+.eb-cover .eb-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.45); }
+.eb-cover .eb-progress > div { height: 100%; background: var(--eb-primary); }
+.eb-cover .eb-badges { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
+.eb-cover .eb-badges span { background: rgba(0,0,0,.6); color: #fff; border-radius: 6px; font-size: .65rem;
+  padding: 1px 5px; font-weight: 600; }
+
+/* A row of the list view: one fixed height whatever the text. */
+.eb-list-row { height: 72px; }
+.eb-list-row .q-item__section--avatar { min-width: 56px; }
+.eb-thumb { width: 48px; }
+
+/* -- shelves --------------------------------------------------------------------------------- */
+.eb-shelf { width: 100%; min-width: 0; }
+.eb-shelf-head { display: flex; align-items: center; gap: 4px; }
+.eb-shelf-head .eb-title { font-size: 1.25rem; font-weight: 700; flex: 1 1 auto; }
+.eb-shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: var(--card); gap: 16px;
+  overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-behavior: smooth;
+  padding: 4px 2px 12px; scrollbar-width: thin; }
+.eb-shelf-row > * { scroll-snap-align: start; }
+
+/* -- book page ------------------------------------------------------------------------------- */
+.eb-book { display: grid; grid-template-columns: minmax(0, 280px) minmax(0, 1fr); gap: 32px; width: 100%; }
+@media (max-width: 700px) { .eb-book { grid-template-columns: minmax(0, 1fr); }
+  .eb-book > :first-child { max-width: 240px; justify-self: center; width: 100%; } }
+.eb-book-title { font-size: clamp(1.5rem, 3vw, 2.4rem); font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+.eb-facts > * { overflow-wrap: anywhere; }
+.eb-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; }
+.eb-facts > :nth-child(odd) { color: var(--eb-on-surface-variant); }
+.eb-file-row { min-height: 56px; }
+
+.eb-zoom { background: var(--eb-surface-3); border: 1px solid var(--eb-outline); border-radius: 24px;
+  padding: 2px 4px; display: flex; align-items: center; gap: 2px; }
+.eb-cover .q-img__content > div { padding: 0; background: none; }
