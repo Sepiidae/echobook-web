@@ -115,8 +115,9 @@ def voices_from(text: str) -> list[str]:
 # Fetches the sample through the media route, then plays it. The marker comment lets tests
 # stand in for the browser.
 PLAY_SAMPLE_JS = (
-    "/*eb-sample*/ return await (async (id, url) => {"
-    "const audio = document.getElementById(id); let r;"
+    "/*eb-sample*/ return await (async (id, url) => { try {"
+    "const audio = getHtmlElement(id);"
+    "if (!audio) return {ok: false, status: 0, detail: 'the page changed: try again'}; let r;"
     "try { r = await fetch(url, {credentials: 'same-origin', headers: {'X-EchoBook-Sample': '1'}});"
     "} catch (e) { return {ok: false, status: 0, detail: 'the sample could not be fetched'}; }"
     "if (!r.ok) { let detail = ''; try { detail = (await r.json()).detail || ''; } catch (e) {}"
@@ -127,7 +128,9 @@ PLAY_SAMPLE_JS = (
     "if (audio.dataset.blob) URL.revokeObjectURL(audio.dataset.blob);"
     "audio.dataset.blob = URL.createObjectURL(blob); audio.src = audio.dataset.blob;"
     "audio.hidden = false; try { await audio.play(); } catch (e) {}"
-    "return {ok: true}; })({id}, {url})"
+    "return {ok: true};"
+    "} catch (e) { return {ok: false, status: 0, detail: 'the sample could not be played'}; }"
+    "})({id}, {url})"
 )
 
 
@@ -156,7 +159,7 @@ class SamplePlayer:
             return
         provider_id, voice, speed = chosen
         self.button.props("loading")
-        code = PLAY_SAMPLE_JS.replace("{id}", json.dumps(f"c{self.audio.id}")).replace(
+        code = PLAY_SAMPLE_JS.replace("{id}", json.dumps(self.audio.id)).replace(
             "{url}", json.dumps(sample_url(provider_id, voice, speed))
         )
         try:
