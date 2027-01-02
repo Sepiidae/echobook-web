@@ -347,6 +347,9 @@ async def test_folder_imports_are_for_administrators(
     await sign_in(web)
     await web.open("/import/new")
     await web.should_see("Calibre library folder")
+    # Every kind the server offers has a card: new kinds need no change here.
+    for kind in await ImportsApi(admin).kinds():
+        await web.should_see(marker=f"kind-{kind.kind}")
     web.find(marker="kind-calibre-library").click()
     await web.should_see("Folder on the EchoBook server")
     await web.should_see("ECHOBOOK_IMPORT_ROOTS")
