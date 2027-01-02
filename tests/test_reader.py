@@ -4,13 +4,14 @@ m3-progress branch) with books built in code (tests/books.py)."""
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx2
 import pytest
 from nicegui.testing.user import User
 
-from echobook_web.api import EchoBookApi, ProgressConflict
+from echobook_web.api import EchoBookApi, Progress, ProgressConflict
 from echobook_web.media import entry_path, entry_type
 from echobook_web.pages.reader import EPUB_SANDBOX, chapters, locator_text
 
@@ -74,6 +75,28 @@ def test_entry_types_and_paths() -> None:
     assert entry_path("OEBPS/a#b?.jpg") == "OEBPS/a%23b%3F.jpg"
     for bad in ("", "/etc/passwd", "a/../b", "../a", "a//b", "a/./b", "a\\b", "a\x00b", "x" * 2000):
         assert entry_path(bad) is None, bad
+
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def test_read_and_listen_fractions_with_and_without_the_server_fields() -> None:
+    def progress(**fields: Any) -> Progress:
+        return Progress.model_validate({"book_id": uuid.uuid4(), "updated_at": NOW, **fields})
+
+    epub = {"type": "epub", "href": "a.xhtml", "progression": 0, "total_progression": 0.4}
+    audio = {"type": "audio", "file_id": str(uuid.uuid4()), "ms": 1000}
+    # Older servers: from percent and the locator's type, and the audio position.
+    assert progress(locator=epub, percent=0.4).fractions() == (0.4, None)
+    assert progress(locator=audio, percent=0.2).fractions() == (None, 0.2)
+    assert progress(locator=epub, percent=0.4, audio_total_seconds=30).fractions(60_000) == (
+        0.4,
+        0.5,
+    )
+    # Newer servers say: both kept, whichever moved last.
+    both = progress(locator=audio, percent=0.2, read_fraction=0.7, listen_fraction=0.25)
+    assert both.fractions() == (0.7, 0.25)
+    assert progress().fractions() == (None, None)
 
 
 def test_chapters_match_the_browser_timeline() -> None:
@@ -297,7 +320,7 @@ async def test_progress_is_saved_through_the_session_with_stale_writes_refused(
     await web.open("/")
     await web.should_see(marker="continue")
     await web.should_see(marker=f"continue-{book_id}")
-    await web.should_see("75%")
+    await web.should_see("Read 75%")
 
 
 async def test_the_conflict_dialog_offers_both_places(web: User, library: Library) -> None:

@@ -1620,6 +1620,7 @@ def _entry_path(entry_id: str) -> str:
         raise ApiError(404, "the catalog has no such book")
     return "/".join(quote(part, safe="") for part in parts)
 
+
 # -- reading and listening (M3) ----------------------------------------------------------------
 #
 # Locators (where in a book) are JSON objects with a `type`: epub `{href, progression,
@@ -1638,6 +1639,29 @@ class Progress(BaseModel):
     audio_total_seconds: float | None = None
     device_name: str = ""
     updated_at: datetime
+    # From echobook-server#88; older servers leave them out (see `fractions`).
+    read_fraction: float | None = None
+    listen_fraction: float | None = None
+    hidden_at: datetime | None = None
+
+    def fractions(self, duration_ms: int | None = None) -> tuple[float | None, float | None]:
+        """How far the user has read and listened (0..1, None if not at all): the server's
+        `read_fraction` and `listen_fraction` when it sends them, else worked out the way the
+        server does from `percent`, the locator's type and the audio position."""
+        kind = (self.locator or {}).get("type")
+        read = self.read_fraction
+        if read is None and kind in ("epub", "pdf", "comic"):
+            read = self.percent
+        listen = self.listen_fraction
+        if listen is None and self.audio_total_seconds is not None and duration_ms:
+            listen = self.audio_total_seconds * 1000 / duration_ms
+        if listen is None and kind == "audio":
+            listen = self.percent
+        return _fraction(read), _fraction(listen)
+
+
+def _fraction(value: float | None) -> float | None:
+    return None if value is None else min(1.0, max(0.0, float(value)))
 
 
 class ProgressConflict(ApiError):

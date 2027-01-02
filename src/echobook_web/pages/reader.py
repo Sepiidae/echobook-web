@@ -72,6 +72,15 @@ CSS = """
 """
 
 
+BARS_CSS = """
+.eb-bar { height: 3px; border-radius: 2px; overflow: hidden;
+  background: color-mix(in srgb, currentColor 14%, transparent); }
+.eb-bar > div { height: 100%; }
+.eb-bar-read > div { background: var(--q-primary); }
+.eb-bar-listen > div { background: var(--q-secondary); }
+"""
+
+
 def assets() -> None:
     """The reader's scripts, once per page."""
     ui.add_css(CSS)
@@ -713,13 +722,13 @@ async def continue_section(api: EchoBookApi) -> None:
         return
     if not items:
         return
+    ui.add_css(BARS_CSS)
     with ui.column().classes("w-full q-pa-md gap-2").mark("continue"):
         ui.label("Continue").classes("text-h6")
         with ui.row().classes("w-full gap-3").props('role="list" aria-label="Continue"'):
             for item in items:
                 book, progress = item.book, item.progress
                 target = read_link(book.id, progress)
-                percent = round(progress.percent * 100)
                 with (
                     ui.card()
                     .classes("cursor-pointer q-pa-sm")
@@ -734,13 +743,25 @@ async def continue_section(api: EchoBookApi) -> None:
                         width="144px",
                     )
                     ui.link(book.title, target).classes("text-subtitle2 ellipsis-2-lines")
-                    ui.linear_progress(progress.percent, show_value=False).props(
-                        f'aria-label="{percent}% read" rounded'
-                    )
-                    caption = f"{percent}%"
+                    progress_bars(*progress.fractions(book.duration_ms))
                     if progress.device_name:
-                        caption += f" · {progress.device_name}"
-                    ui.label(caption).classes("text-caption ellipsis")
+                        ui.label(progress.device_name).classes("text-caption ellipsis")
+
+
+def progress_bars(read: float | None, listen: float | None) -> None:
+    """Two thin bars, reading (accent) and listening (second colour), with one label."""
+    words = []
+    if read is not None:
+        words.append(f"Read {round(read * 100)}%")
+    if listen is not None:
+        words.append(f"Listened {round(listen * 100)}%")
+    label = ", ".join(words) or "Not started"
+    with ui.column().classes("eb-bars w-full gap-1").props(f'role="img" aria-label="{label}"'):
+        for kind, value in (("read", read), ("listen", listen)):
+            if value is not None:
+                with ui.element("div").classes(f"eb-bar eb-bar-{kind}"):
+                    ui.element("div").style(f"width: {value * 100:.1f}%")
+    ui.label(label).classes("text-caption ellipsis").props('aria-hidden="true"')
 
 
 def register(settings: Settings) -> None:
