@@ -1,12 +1,12 @@
 """The library: each repo's books (search, filters, sort, pages), its authors and series, and a
-page per book with its files, a simple audio player, editing and deleting.
+page per book with its files, Read and Listen (see `reader.py`), the audio player, bookmarks,
+editing and deleting.
 
 Covers, downloads and audio come through this server's `/media` routes (see `media.py`), which
 use the signed-in session's own token."""
 
 from __future__ import annotations
 
-import json
 import uuid
 from typing import Any
 
@@ -18,7 +18,6 @@ from ..api import (
     ApiError,
     Book,
     BookDetail,
-    BookFile,
     BookSort,
     EchoBookApi,
     Repo,
@@ -37,12 +36,12 @@ from ..shell import (
     toolbar,
 )
 from .cards import book_tile, cover_url, grid, zoom_control
+from .reader import BookPlayer, audio_files, readable_files
 from .widgets import (
     FORMATS,
     ROLE_NAMES,
     JobWatch,
     MetadataForm,
-    clock,
     cover,
     duration,
     guarded,
@@ -61,7 +60,6 @@ SORTS: dict[str, str] = {
     "added": "Oldest first",
     "published": "Publication date",
 }
-SPEEDS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
 
 def _uuid(value: str | None) -> uuid.UUID | None:
@@ -399,7 +397,7 @@ def register(settings: Settings) -> None:
         choose_repo(book.repo_id)
         repo = await fetch(api.repo(book.repo_id))
         permission = repo.my_permission if repo else "read"
-        BookView(api, book, permission).build()
+        await BookView(api, book, permission).build()
         return None
 
 
@@ -411,12 +409,14 @@ class BookView:
         self.can_delete = permission == "manage"
         self.editing = False
 
-    def build(self) -> None:
+    async def build(self) -> None:
         with ui.column().classes("w-full gap-4") as self.area:
             ui.link("Back to the library", f"/library/{self.book.repo_id}").classes("text-body2")
             self.info = ui.column().classes("w-full gap-4")
             self.jobs = ui.column().classes("w-full")
             self.draw()
+            # Outside `info`, so redrawing after an edit doesn't stop what is playing.
+            await BookPlayer(self.api, self.book).build()
 
     def draw(self) -> None:
         book = self.book
@@ -451,15 +451,18 @@ class BookView:
                                 f"/library/{book.repo_id}?series={book.series.id}&sort=series",
                             )
                     with ui.row().classes("gap-2 q-mt-sm"):
-                        readable = [f for f in book.files if not f.is_audio]
-                        if readable:
+                        if readable_files(book):
                             ui.button(
-                                "Open",
+                                "Read",
                                 icon="menu_book",
-                                on_click=lambda f=readable[0]: ui.navigate.to(
-                                    file_url(book.id, f.id, download=True)
-                                ),
-                            ).props('aria-label="Open (downloads the book for now)"').mark("open")
+                                on_click=lambda: ui.navigate.to(f"/read/{book.id}"),
+                            ).mark("read")
+                        if audio_files(book) or any(f.media_overlays for f in book.files):
+                            ui.button(
+                                "Listen",
+                                icon="headphones",
+                                on_click=lambda: ui.navigate.to(f"/read/{book.id}?mode=listen"),
+                            ).props("outline").mark("listen")
                         if self.can_edit:
                             ui.button("Edit", icon="edit", on_click=self.edit).props(
                                 "outline"
@@ -489,9 +492,6 @@ class BookView:
                 with section("Description"):
                     # Shown as text, never as HTML: descriptions come from uploaded files.
                     ui.label(book.description).classes("text-body1").style("white-space: pre-wrap")
-            audio = [f for f in book.files if f.is_audio]
-            if audio:
-                Player(book, audio)
             with section("Files"), ui.list().classes("w-full").props("separator").mark("files"):
                 for f in book.files:
                     name = f.name.rsplit("/", 1)[-1]
@@ -579,88 +579,3 @@ class BookView:
                 return
             ui.notify(f"{self.book.title} deleted", type="positive")
         ui.navigate.to(f"/library/{self.book.repo_id}")
-
-
-class Player:
-    """A simple audiobook player: the tracks, their chapters, speed and 30-second skips. The
-    audio streams from `/media` with Range requests, so seeking works on long files."""
-
-    def __init__(self, book: BookDetail, tracks: list[BookFile]) -> None:
-        self.book = book
-        self.tracks = tracks
-        self.current = tracks[0]
-        with section("Listen").mark("player"):
-            self.title = ui.label(self._name(self.current)).classes("text-subtitle2")
-            self.audio = (
-                ui.audio(file_url(book.id, self.current.id))
-                .props('preload=metadata aria-label="Audiobook player"')
-                .classes("w-full")
-            )
-            with ui.row().classes("items-center gap-2"):
-                icon_button("replay_30", "Back 30 seconds", lambda: self.skip(-30)).mark("back-30")
-                icon_button("forward_30", "Forward 30 seconds", lambda: self.skip(30)).mark(
-                    "forward-30"
-                )
-                ui.select(
-                    {s: f"{s:g}x" for s in SPEEDS},
-                    value=1.0,
-                    label="Speed",
-                    on_change=lambda e: self.speed(float(e.value)),
-                ).classes("w-28").mark("speed")
-            chapters = [(f, c) for f in tracks for c in f.chapters if isinstance(c, dict)]
-            if len(tracks) > 1 or chapters:
-                with ui.list().props("dense separator").classes("w-full").mark("chapters"):
-                    for track in tracks:
-                        own = [c for f, c in chapters if f.id == track.id]
-                        if len(tracks) > 1:
-                            with ui.item(on_click=lambda t=track: self.go(t, 0.0)).props(
-                                "clickable"
-                            ):
-                                with ui.item_section():
-                                    ui.item_label(self._name(track))
-                                with ui.item_section().props("side"):
-                                    ui.label(duration(track.duration_ms)).classes("text-caption")
-                        for chapter in own:
-                            start = float(chapter.get("start") or 0)
-                            with ui.item(on_click=lambda t=track, s=start: self.go(t, s)).props(
-                                "clickable" + (" inset-level=0.5" if len(tracks) > 1 else "")
-                            ):
-                                with ui.item_section():
-                                    ui.item_label(str(chapter.get("title") or "Chapter"))
-                                with ui.item_section().props("side"):
-                                    ui.label(clock(start)).classes("text-caption")
-
-    @staticmethod
-    def _name(track: BookFile) -> str:
-        return track.name.rsplit("/", 1)[-1]
-
-    def _js(self, code: str) -> None:
-        ui.run_javascript(f"(() => {{ const a = getHtmlElement({self.audio.id}); {code} }})()")
-
-    def skip(self, seconds: int) -> None:
-        self._js(
-            f"a.currentTime = Math.max(0, Math.min((a.duration || Infinity) - 0.1, "
-            f"a.currentTime + ({seconds})));"
-        )
-
-    def speed(self, rate: float) -> None:
-        self._js(
-            f"a.playbackRate = {json.dumps(rate)}; a.defaultPlaybackRate = {json.dumps(rate)};"
-        )
-
-    def go(self, track: BookFile, start: float) -> None:
-        """Play `track` from `start` seconds. The source is switched in the browser only (so a
-        later redraw can't reload it and lose the position)."""
-        self.current = track
-        self.title.text = self._name(track)
-        url = json.dumps(file_url(self.book.id, track.id))
-        self._js(
-            "const rate = a.playbackRate; "
-            f"const go = () => {{ a.currentTime = {json.dumps(start)}; a.playbackRate = rate; "
-            "a.play(); }; "
-            f"const url = (window.path_prefix || '') + {url}; "
-            "if (a.getAttribute('src') !== url) { a.setAttribute('src', url); a.load(); "
-            "a.addEventListener('loadedmetadata', go, { once: true }); } "
-            "else if (a.readyState >= 1) go(); "
-            "else a.addEventListener('loadedmetadata', go, { once: true });"
-        )

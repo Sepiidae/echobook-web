@@ -44,11 +44,14 @@ M = TypeVar("M", bound=BaseModel)
 class ApiError(Exception):
     """The server refused a request. `detail` is written to be shown to the user."""
 
-    def __init__(self, status: int, detail: str, retry_after: int | None = None) -> None:
+    def __init__(
+        self, status: int, detail: str, retry_after: int | None = None, body: Any = None
+    ) -> None:
         super().__init__(detail)
         self.status = status
         self.detail = detail
         self.retry_after = retry_after
+        self.body = body  # the answer's JSON, when it had some
 
     @property
     def message(self) -> str:
@@ -66,7 +69,11 @@ class ApiError(Exception):
                 retry_after = int(response.headers.get("Retry-After", ""))
             except ValueError:
                 retry_after = None
-        return cls(response.status_code, detail, retry_after)
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        return cls(response.status_code, detail, retry_after, body)
 
 
 class SignInRequired(ApiError):
@@ -1214,6 +1221,66 @@ class EchoBookApi:
         """Download Project Gutenberg's catalog again now; 409 if a refresh is on its way."""
         return await self._send_json("POST", "/catalogs/gutenberg/refresh", None, Job)
 
+    # -- reading and listening (M3) -----------------------------------------------------------
+
+    async def progress(self, book_id: uuid.UUID) -> Progress | None:
+        """The user's place in a book, or None if they haven't started it."""
+        try:
+            return await self._get(f"/books/{book_id}/progress", Progress)
+        except ApiError as exc:
+            if exc.status == 404 and not isinstance(exc, SignInRequired):
+                # No progress yet, unless the book itself is missing.
+                await self.book(book_id)
+                return None
+            raise
+
+    async def save_progress(self, book_id: uuid.UUID, body: dict[str, Any]) -> Progress:
+        """Save the user's place (`ProgressIn`). Raises `ProgressConflict` (409) when another
+        device saved after `base_updated_at`."""
+        try:
+            return await self._send_json("PUT", f"/books/{book_id}/progress", body, Progress)
+        except ApiError as exc:
+            if exc.status == 409 and isinstance(exc.body, dict):
+                current = exc.body.get("current")
+                if isinstance(current, dict):
+                    raise ProgressConflict(exc.detail, Progress.model_validate(current)) from None
+            raise
+
+    async def continue_reading(self, limit: int = 20) -> list[ContinueItem]:
+        """Books the user is part way through, most recent first."""
+        return await self._list(f"/me/continue{_query(limit=limit)}", ContinueItem)
+
+    async def bookmarks(self, book_id: uuid.UUID) -> list[Bookmark]:
+        """The user's bookmarks and highlights in a book."""
+        found = await self._list(f"/books/{book_id}/bookmarks", Bookmark)
+        return [b for b in found if not b.deleted]
+
+    async def add_bookmark(self, book_id: uuid.UUID, body: dict[str, Any]) -> Bookmark:
+        return await self._send_json("POST", f"/books/{book_id}/bookmarks", body, Bookmark)
+
+    async def update_bookmark(
+        self, book_id: uuid.UUID, bookmark_id: uuid.UUID, body: dict[str, Any]
+    ) -> Bookmark:
+        path = f"/books/{book_id}/bookmarks/{bookmark_id}"
+        return await self._send_json("PATCH", path, body, Bookmark)
+
+    async def delete_bookmark(self, book_id: uuid.UUID, bookmark_id: uuid.UUID) -> None:
+        await self._request("DELETE", f"/books/{book_id}/bookmarks/{bookmark_id}")
+
+    async def sync_map(self, book_id: uuid.UUID) -> dict[str, Any] | None:
+        """The book's read-along map (anchors pairing audio with text), or None without one."""
+        try:
+            body = (await self._request("GET", f"/books/{book_id}/sync")).json()
+        except ApiError as exc:
+            if exc.status == 404 and not isinstance(exc, SignInRequired):
+                return None
+            raise
+        return body if isinstance(body, dict) else None
+
+    async def comic_pages(self, book_id: uuid.UUID, file_id: uuid.UUID) -> list[ComicPage]:
+        """A CBZ's page images in reading order."""
+        return await self._list(f"/books/{book_id}/files/{file_id}/pages", ComicPage)
+
 
 # -- ingest and library (M2) -------------------------------------------------------------------
 #
@@ -1552,3 +1619,73 @@ def _entry_path(entry_id: str) -> str:
     if any(part in ("", ".", "..") for part in parts):
         raise ApiError(404, "the catalog has no such book")
     return "/".join(quote(part, safe="") for part in parts)
+
+# -- reading and listening (M3) ----------------------------------------------------------------
+#
+# Locators (where in a book) are JSON objects with a `type`: epub `{href, progression,
+# total_progression, fragment?, char?}`, pdf and comic `{page}` (1-based), audio `{file_id, ms}`.
+# They are passed through as they are: the browser makes and reads them (static/reader/core.js).
+
+
+class Progress(BaseModel):
+    book_id: uuid.UUID
+    file_id: uuid.UUID | None = None
+    locator: dict[str, Any] | None = None
+    percent: float = 0.0
+    finished: bool = False
+    audio_file_id: uuid.UUID | None = None
+    audio_seconds: float | None = None
+    audio_total_seconds: float | None = None
+    device_name: str = ""
+    updated_at: datetime
+
+
+class ProgressConflict(ApiError):
+    """Another device saved the user's place after the one this device last saw: `current`."""
+
+    def __init__(self, detail: str, current: Progress) -> None:
+        super().__init__(409, detail)
+        self.current = current
+
+
+class ContinueBook(BaseModel):
+    id: uuid.UUID
+    repo_id: uuid.UUID
+    title: str
+    subtitle: str | None = None
+    contributors: list[Person] = []
+    formats: list[str] = []
+    duration_ms: int | None = None
+    has_cover: bool = False
+
+
+class ContinueItem(BaseModel):
+    book: ContinueBook
+    progress: Progress
+
+
+BookmarkKind = Literal["bookmark", "highlight"]
+
+
+class Bookmark(BaseModel):
+    id: uuid.UUID
+    book_id: uuid.UUID
+    kind: BookmarkKind
+    file_id: uuid.UUID | None = None
+    locator: dict[str, Any] | None = None
+    end_locator: dict[str, Any] | None = None
+    text: str | None = None
+    note: str | None = None
+    color: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+    deleted: bool = False
+
+
+class ComicPage(BaseModel):
+    index: int
+    path: str
+    media_type: str
+    size: int | None = None
+    width: int | None = None
+    height: int | None = None
