@@ -321,7 +321,17 @@ async def test_progress_is_saved_through_the_session_with_stale_writes_refused(
     await web.should_see(marker="continue")
     await web.should_see(marker=f"continue-{book_id}")
     await web.should_see(marker="progress-bars")
-    await web.should_not_see(marker=f"hide-{book_id}")  # not until the server can hide
+
+    # The X takes it off Continue, here and on every device, until there is new progress.
+    web.find(marker=f"hide-{book_id}").click()
+    await notified(web, "Hidden from Continue")
+    await web.should_not_see(marker=f"continue-{book_id}")
+    assert await api.continue_reading() == []
+    await web.open("/")
+    await web.should_see(marker="server-status")
+    await web.should_not_see(marker=f"continue-{book_id}")
+    progress = await api.progress(book_id)
+    assert progress is not None and progress.hidden_at is not None
 
 
 async def test_the_conflict_dialog_offers_both_places(web: User, library: Library) -> None:

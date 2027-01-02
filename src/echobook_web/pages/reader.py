@@ -709,17 +709,22 @@ class ReaderPage:
 
 async def continue_section(api: EchoBookApi) -> None:
     """Books the user is part way through, most recent first, as library cards with a reading
-    and a listening bar. Left out if there are none."""
-    try:
-        items: list[ContinueItem] = await api.continue_reading(limit=24)
-    except ApiError:
-        return
-    entries = []
-    for item in items:
-        read, listened = item.progress.fractions(item.book.duration_ms)
-        entries.append(
-            ContinueEntry(item.book, read_link(item.book.id, item.progress), read, listened)
-        )
+    and a listening bar, each with an X to hide it (on every device, until there is new
+    progress). Left out if there are none."""
+
+    @ui.refreshable
+    async def shelf() -> None:
+        try:
+            items: list[ContinueItem] = await api.continue_reading(limit=24)
+        except ApiError:
+            return
+        entries = []
+        for item in items:
+            read, listened = item.progress.fractions(item.book.duration_ms)
+            entries.append(
+                ContinueEntry(item.book, read_link(item.book.id, item.progress), read, listened)
+            )
+        continue_grid(entries, on_hide=hide if api_module.CAN_HIDE_FROM_CONTINUE else None)
 
     async def hide(entry: ContinueEntry) -> None:
         try:
@@ -727,9 +732,10 @@ async def continue_section(api: EchoBookApi) -> None:
         except ApiError as exc:
             ui.notify(f"Couldn't hide it: {exc.message}", type="negative")
             return
-        ui.navigate.reload()
+        ui.notify(f"Hidden from Continue: {entry.book.title}")
+        shelf.refresh()
 
-    continue_grid(entries, on_hide=hide if api_module.CAN_HIDE_FROM_CONTINUE else None)
+    await shelf()
 
 
 def register(settings: Settings) -> None:
