@@ -1,0 +1,95 @@
+name: PR label
+
+# Every pull request carries exactly one release-notes label: feature, bug, security,
+# dependencies, docs or chore (.github/release.yml and scripts/release-notes.py group the notes by
+# it). A PR without one is labelled from its branch name or title (fix/..., docs: ..., a linked
+# issue labelled bug or enhancement, ...); if that can't decide, this check fails until a person
+# adds the label. See AGENTS.md, "Releases". The same file is kept in echobook-server,
+# echobook-web, echobook-clients and echobook.
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
+concurrency:
+  group: pr-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Release-notes label
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exactly one of feature, bug, security, dependencies, docs, chore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          allowed="feature bug security dependencies docs chore"
+          current() {
+            gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' | while read -r l; do
+              case " $allowed " in *" $l "*) echo "$l" ;; esac
+            done
+          }
+          have=$(current)
+          if [ -z "$have" ]; then
+            b=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]')
+            t=$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]')
+            guess=""
+            case "$b" in
+              security/*|security-*) guess=security ;;
+              fix/*|fix-*|bug/*|bugfix/*|hotfix/*) guess=bug ;;
+              dependabot/*|renovate/*|deps/*|deps-*) guess=dependencies ;;
+              docs/*|docs-*|docs) guess=docs ;;
+              chore/*|ci/*|release-*|release/*) guess=chore ;;
+              feat/*|feature/*) guess=feature ;;
+            esac
+            if [ -z "$guess" ]; then
+              case "$t" in
+                security*|*cve-*) guess=security ;;
+                fix:*|fix\(*|bug:*|fix\ *) guess=bug ;;
+                deps:*|deps\(*|bump\ *) guess=dependencies ;;
+                docs:*|docs\(*|doc:*) guess=docs ;;
+                chore:*|chore\(*|ci:*|ci\(*|build:*|version\ [0-9]*) guess=chore ;;
+                feat:*|feat\(*|feature:*) guess=feature ;;
+              esac
+            fi
+            if [ -z "$guess" ]; then
+              # The first issue the PR fixes decides: bug -> bug, enhancement -> feature.
+              n=$(printf '%s' "$BODY" | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' | grep -oE '[0-9]+$' | head -1 || true)
+              if [ -n "$n" ]; then
+                for l in $(gh api "repos/$REPO/issues/$n/labels" --jq '.[].name' || true); do
+                  case "$l" in
+                    security) guess=security; break ;;
+                    bug) guess=bug; break ;;
+                    enhancement|feature) guess=feature ;;
+                    documentation|docs) [ -z "$guess" ] && guess=docs ;;
+                  esac
+                done
+              fi
+            fi
+            if [ -n "$guess" ]; then
+              if gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=$guess" > /dev/null; then
+                echo "Labelled the PR '$guess' from its branch, title or linked issue."
+                have=$guess
+              else
+                echo "::warning::could not add the label '$guess' (a fork's token is read-only)"
+              fi
+            fi
+          fi
+          count=$(printf '%s\n' "$have" | grep -c . || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::This PR needs exactly one release-notes label ($allowed); it has ${count}: $(echo $have). See AGENTS.md, Releases."
+            exit 1
+          fi
+          echo "Release-notes label: $have"
