@@ -41,6 +41,30 @@ Never put secrets, tokens, personal data or anyone's library contents in issues,
 - Only use dependencies under permissive licences (MIT, BSD, Apache-2.0, ISC, PSF). MPL-2.0 is also
   accepted for dependencies used unmodified (certifi, via httpx), decided by the maintainer on 2027-01-01.
 
+## Documentation is part of the change
+
+A feature, setting or behaviour change is not done until people can learn how to use it. Every PR
+that changes what users, admins or app users see or do must include, in the same PR (or a linked PR
+merged before release):
+
+- **User documentation**: how to do the task, in plain language, in the user guide
+  ([Sepiidae/echobook `docs/guide/`](https://github.com/Sepiidae/echobook/tree/main/docs/guide)).
+  Write for readers, not developers: steps, what they will see, what to do when it goes wrong.
+- **Admin documentation**: how to enable, configure, secure, back up and troubleshoot it
+  (settings, environment variables, permissions, defaults, limits), in the admin pages of the guide.
+- **App documentation**: help where the feature is used: clear labels, a short description or
+  help text on the screen, helpful empty states and error messages, and a link to the guide page.
+- **Accessibility notes** when the feature affects reading, listening, contrast, text size or
+  keyboard/screen-reader use (`docs/guide/accessibility.md`).
+
+Keep "Available now" and "Coming soon" in the README and guide accurate: move items when they
+merge and release. A PR without the documentation it needs gets the `docs` follow-up done before
+the next release; list any gap under **Known issues** in the release notes. Reviewers (people and
+bots) check this like they check tests.
+
+For the web app, every new page or dialog gets on-screen help text and a help link to its guide page,
+and its tests check the help is present.
+
 ## Git, CI and releases
 
 - `main` is protected. Work on a branch and open a PR with `Fixes #<n>`. Merge when the

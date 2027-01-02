@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi.responses import RedirectResponse
-from nicegui import ui
+from nicegui import background_tasks, ui
 
 from ..api import (
     ApiError,
@@ -30,6 +30,7 @@ from ..api import (
     SignInRequired,
 )
 from ..config import Settings
+from ..events import EventFeed
 from ..media import catalog_cover_url
 from ..shell import (
     Page,
@@ -39,11 +40,12 @@ from ..shell import (
     modal,
     no_access,
     notify_error,
+    refresh_badges,
     section,
     shell,
     to_sign_in,
 )
-from .jobs import when
+from .jobs import follow, when
 from .widgets import duration, guarded, writable
 
 KIND_WORDS = {"ebook": ("Ebook", "menu_book"), "audiobook": ("Audiobook", "headphones")}
@@ -267,7 +269,8 @@ def _add_form(api: EchoBookApi, entry: CatalogEntry, repos: list[Repo]) -> None:
                 ui.notify(text, type="negative", multi_line=True, close_button="Dismiss")
                 button.enable()
                 return
-            _queued(outcome, result)
+            chosen_repo = next((r for r in targets if str(r.id) == str(repo.value)), None)
+            Arrival(api, outcome, result, auto=bool(chosen_repo and chosen_repo.auto_approve))
             button.set_text("Add again")
             button.enable()
 
@@ -281,14 +284,112 @@ def _add_form(api: EchoBookApi, entry: CatalogEntry, repos: list[Repo]) -> None:
                 button.disable()
 
 
-def _queued(outcome: ui.column, added: CatalogAdded) -> None:
-    ui.notify("Added: the download has started", type="positive")
-    outcome.clear()
-    with outcome, ui.row().classes("items-center gap-2").props('role="status"').mark("added"):
-        ui.icon("check_circle", color="positive").props('aria-hidden="true"')
-        ui.label(f"Downloading {format_label(added.format)}. It then waits for review.")
-        ui.link("Follow it in Jobs", f"/jobs/{added.job_id}").mark("added-job")
-        ui.link("Review it", f"/review/{added.item_id}").mark("added-review")
+# What happens after "Add to library": said plainly, then followed until the book is waiting in
+# Review (with a button to it) or in the library. A user once took a book waiting in Review for
+# one that had vanished.
+SETTLED = ("needs_review", "done", "failed", "rejected")
+
+
+def next_steps(auto: bool) -> str:
+    if auto:
+        return (
+            "Downloading… then it will appear in the library shortly (unless it needs a look: "
+            "then it waits in Review)."
+        )
+    return "Downloading… then it will wait in Review before it appears in the library."
+
+
+class Arrival:
+    """Follows one added book (its ingest item) over the jobs event stream: every change to the
+    user's jobs (the download, then identify, then organise) reads the item again."""
+
+    def __init__(
+        self, api: EchoBookApi, outcome: ui.column, added: CatalogAdded, *, auto: bool
+    ) -> None:
+        self.api = api
+        self.added = added
+        self.auto = auto
+        self.status = ""
+        self.book_id: uuid.UUID | None = None
+        self.error = ""
+        self.settled = False
+        self.client = ui.context.client
+        ui.notify(next_steps(auto), type="positive", multi_line=True)
+        outcome.clear()
+        with outcome:
+            self.box = (
+                ui.column()
+                .classes("w-full gap-1")
+                .props('role="status" aria-live="polite"')
+                .mark("added")
+            )
+        self.draw()
+        self.feed = EventFeed(api.job_events, self._changed, on_open=self._changed)
+        follow(self.client, self.feed)
+
+    async def _changed(self, _: object = None) -> None:
+        if self.settled:
+            return
+        try:
+            item = await self.api.ingest_item(self.added.item_id)
+        except ApiError:
+            return
+        if item.status == self.status:
+            return
+        self.status = item.status
+        self.book_id = item.book_id
+        self.error = item.error
+        self.settled = item.status in SETTLED
+        with self.client:
+            self.draw()
+            if item.status in ("needs_review", "done"):
+                await refresh_badges(self.api, self.client)
+            if item.status == "needs_review":
+                ui.notify("It's waiting in Review", type="info")
+            elif item.status == "done":
+                ui.notify("It's in the library", type="positive")
+        if self.settled:
+            # Last, with nothing left to await here: stopping cancels the feed's task, which is
+            # the one running this handler.
+            background_tasks.create(self.feed.stop(), name="stop following an added book")
+
+    def draw(self) -> None:
+        added, status = self.added, self.status
+        self.box.clear()
+        with self.box:
+            with ui.row().classes("items-center no-wrap gap-2"):
+                if status in ("", "uploading", "identifying", "approved", "organizing"):
+                    ui.spinner(size="sm").props('aria-hidden="true"')
+                    if status in ("approved", "organizing"):
+                        text = "Approved: adding it to the library…"
+                    else:
+                        text = next_steps(self.auto)
+                        text = f"{format_label(added.format)}: {text[0].lower()}{text[1:]}"
+                elif status == "needs_review":
+                    ui.icon("fact_check", color="primary").props('aria-hidden="true"')
+                    text = (
+                        "Downloaded. It is waiting in Review: approve it to add it to the library."
+                    )
+                elif status == "done":
+                    ui.icon("check_circle", color="positive").props('aria-hidden="true"')
+                    text = "It is in the library."
+                elif status == "rejected":
+                    ui.icon("block").props('aria-hidden="true"')
+                    text = "It was rejected in Review."
+                else:
+                    ui.icon("error", color="negative").props('aria-hidden="true"')
+                    text = f"It couldn't be added: {self.error or 'the download failed'}."
+                ui.label(text).classes("text-body2").mark("added-text")
+            with ui.row().classes("items-center gap-3"):
+                if status == "needs_review":
+                    ui.button(
+                        "Review it now",
+                        icon="fact_check",
+                        on_click=lambda: ui.navigate.to(f"/review/{added.item_id}"),
+                    ).props("unelevated color=primary").mark("review-now")
+                elif status == "done" and self.book_id:
+                    ui.link("Open the book", f"/books/{self.book_id}").mark("added-book")
+                ui.link("Follow it in Jobs", f"/jobs/{added.job_id}").mark("added-job")
 
 
 # -- the page ------------------------------------------------------------------------------------
