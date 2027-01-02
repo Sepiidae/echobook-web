@@ -25,6 +25,7 @@ dev = [
     "echobook-server",
     "pyotp>=2.12.5",
     "playwright>=1.49",
+    "respx>=0.22",
 ]
 
 [build-system]
