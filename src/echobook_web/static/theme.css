@@ -143,8 +143,8 @@ body { --card: 160px; }
 .eb-cover .eb-bar-listen > div { background: var(--eb-accent); }
 /* A card's small hide button, over the top right of its cover. */
 .eb-card-wrap { position: relative; min-width: 0; }
-.eb-card-wrap .eb-card-hide { position: absolute; top: 4px; right: 4px; z-index: 1;
-  background: rgba(0,0,0,.6); color: #fff; }
+.eb-card-wrap .q-btn.eb-card-hide { position: absolute; top: 4px; right: 4px; z-index: 1;
+  background: var(--eb-surface-3); color: var(--eb-on-surface); border: 1px solid var(--eb-outline); }
 .eb-card-wrap .eb-card-hide .q-icon { font-size: 16px; }
 .eb-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: .8rem; color: var(--eb-on-surface-variant); }
 .eb-legend > *::before { content: ""; display: inline-block; width: 16px; height: 4px; margin-right: 6px;
