@@ -38,6 +38,7 @@ WIDTHS = {
     "desktop": (1280, 800, "dark"),
     "wide": (2560, 1300, "dark"),
     "desktop-light": (1280, 800, "light"),
+    "phone-light": (360, 740, "light"),
 }
 LONG_TITLE = (
     "The Extraordinarily Long and Winding Chronicle of "
@@ -120,7 +121,10 @@ async def seed(admin: EchoBookApi) -> Seeded:
     repo = await admin.create_repo(
         "Fiction with a rather long library name that could push things sideways", location.id
     )
-    book_id = await add_book(admin, repo.id, [("long.epub", books.epub(LONG_TITLE))])
+    subjects = ("Fantasy fiction", "Adventure stories", "Science fiction")
+    book_id = await add_book(
+        admin, repo.id, [("long.epub", books.epub(LONG_TITLE, subjects=subjects))]
+    )
     for n in range(6):
         isbn = f"978-0-306-4061{n}-{n}"
         title = f"Book {n}" if n % 2 else f"A much longer title for book number {n} of the set"
@@ -273,6 +277,15 @@ async def zoom_overlaps(page: object) -> list[str]:
     return result
 
 
+CONTRAST_JS = (Path(__file__).parent / "fixtures" / "contrast.js").read_text()
+
+
+async def low_contrast(page: object) -> list[str]:
+    """Text below WCAG AA contrast on the page (see CONTRAST_JS)."""
+    result: list[str] = await page.evaluate(CONTRAST_JS)  # type: ignore[attr-defined]
+    return result
+
+
 @pytest.mark.parametrize("size", list(WIDTHS))
 async def test_no_page_scrolls_sideways(
     size: str, web_process: str, admin: EchoBookApi, browser: object
@@ -296,11 +309,13 @@ async def test_no_page_scrolls_sideways(
             failures[f"{name}: blank covers"] = blank
         if covered := await zoom_overlaps(page):
             failures[f"{name}: zoom covers"] = covered
+        if faint := await low_contrast(page):
+            failures[f"{name}: low contrast"] = faint
         if shots:
             Path(shots).mkdir(parents=True, exist_ok=True)
             await page.screenshot(path=str(Path(shots) / f"{size}-{name}.png"), full_page=True)
     await context.close()
-    assert not failures, f"pages that scroll sideways at {width}px: {failures}"
+    assert not failures, f"layout or contrast problems at {width}px ({theme}): {failures}"
 
 
 async def test_a_cover_that_fails_shows_the_initials(

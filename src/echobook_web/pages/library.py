@@ -487,7 +487,7 @@ class BookView:
                     if book.subjects:
                         with ui.row().classes("gap-1"):
                             for subject in book.subjects:
-                                ui.chip(subject).props("dense").classes("eb-chip")
+                                ui.chip(subject, color=None).props("dense").classes("eb-chip")
             if book.description:
                 with section("Description"):
                     # Shown as text, never as HTML: descriptions come from uploaded files.
