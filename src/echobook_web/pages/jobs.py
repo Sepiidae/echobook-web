@@ -36,7 +36,13 @@ STATUS: dict[str, tuple[str, str, str]] = {
 REQUESTED = {"cancel": "cancelling", "pause": "pausing"}
 
 
+# Friendlier names for some job kinds; others are named after their kind.
+KIND_TITLES = {"audiobook": "Audiobook"}
+
+
 def job_title(job: Job) -> str:
+    if job.kind in KIND_TITLES:
+        return KIND_TITLES[job.kind]
     return job.kind.replace("_", " ").replace(".", " ").strip().capitalize() or "Job"
 
 
@@ -405,6 +411,10 @@ def register(settings: Settings) -> None:
             if detail.result:
                 with ui.card().classes("w-full"):
                     ui.label("Result").classes("text-h6")
+                    if detail.kind == "audiobook" and detail.result.get("book_id"):
+                        ui.link("Open the book", f"/books/{detail.result['book_id']}").mark(
+                            "result-book"
+                        )
                     for name, value in detail.result.items():
                         ui.label(f"{name}: {value}").classes("text-body2")
 
