@@ -9,7 +9,7 @@ from nicegui import ui
 from . import media
 from .api import ApiError
 from .config import Settings
-from .pages import account, auth, orgs, repos, review, storage, upload, users
+from .pages import account, auth, discover, orgs, repos, review, storage, upload, users
 from .pages import library as library_pages
 from .pages.jobs import register as register_jobs
 from .shell import Page, shell
@@ -37,7 +37,7 @@ def register(settings: Settings) -> None:
     register_jobs(settings)
     # Ingest and library (M2).
     media.register(settings)
-    for module in (upload, review, library_pages):
+    for module in (upload, review, library_pages, discover):
         module.register(settings)
 
     @ui.page("/")

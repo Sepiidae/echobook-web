@@ -18,7 +18,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Protocol, TypeVar
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from pydantic import BaseModel, TypeAdapter
@@ -53,7 +53,7 @@ class ApiError(Exception):
     @property
     def message(self) -> str:
         text = self.detail[:1].upper() + self.detail[1:]
-        if self.retry_after:
+        if self.retry_after and self.status == 429:
             text += f". Try again in {_duration(self.retry_after)}."
         return text
 
@@ -61,7 +61,7 @@ class ApiError(Exception):
     def from_response(cls, response: httpx.Response) -> ApiError:
         detail = _detail(response)
         retry_after = None
-        if response.status_code == 429:
+        if response.status_code in (429, 503):  # 503: e.g. a catalog still being prepared
             try:
                 retry_after = int(response.headers.get("Retry-After", ""))
             except ValueError:
@@ -1156,6 +1156,54 @@ class EchoBookApi:
             except httpx.TransportError:
                 raise ApiError(0, "can't reach the server") from None
 
+    # -- public-domain catalogs (Discover) ----------------------------------------------------
+
+    async def catalogs(self) -> list[Catalog]:
+        """The catalogs that are turned on (administrators also get those turned off)."""
+        return await self._list("/catalogs", Catalog)
+
+    async def catalog_search(self, slug: str, q: str = "", page: int = 1) -> CatalogPage:
+        """Books matching `q`, a page at a time; without `q`, a browsable catalog's newest.
+        An `ApiError` with status 503 (and `retry_after`) means the catalog is being prepared."""
+        return await self._get(
+            f"/catalogs/{_slug(slug)}/search" + _query(q=q, page=page), CatalogPage
+        )
+
+    async def catalog_entry(self, slug: str, entry_id: str) -> CatalogEntry:
+        """One book, with every format it can be downloaded in (best first)."""
+        return await self._get(
+            f"/catalogs/{_slug(slug)}/entries/{_entry_path(entry_id)}", CatalogEntry
+        )
+
+    async def catalog_add(
+        self, slug: str, entry_id: str, repo_id: uuid.UUID, url: str | None = None
+    ) -> CatalogAdded:
+        """Queue the download of a book into a repo; it then waits for review like an upload."""
+        body = _body(entry_id=entry_id, repo_id=str(repo_id), url=url)
+        return await self._send_json("POST", f"/catalogs/{_slug(slug)}/add", body, CatalogAdded)
+
+    async def catalog_settings(self) -> CatalogSettings:
+        """Administrators only."""
+        return await self._get("/catalogs/settings", CatalogSettings)
+
+    async def update_catalog_settings(
+        self,
+        enabled: dict[str, bool] | None = None,
+        patron_email: str | None = None,
+        *,
+        clear_patron: bool = False,
+    ) -> CatalogSettings:
+        """Turn catalogs on or off and set (or, with `clear_patron`, remove) the Standard Ebooks
+        Patrons Circle address. What is left out stays as it is."""
+        body: dict[str, Any] = _body(enabled=enabled, standard_ebooks_patron_email=patron_email)
+        if clear_patron:
+            body["standard_ebooks_patron_email"] = None
+        return await self._send_json("PUT", "/catalogs/settings", body, CatalogSettings)
+
+    async def refresh_gutenberg(self) -> Job:
+        """Download Project Gutenberg's catalog again now; 409 if a refresh is on its way."""
+        return await self._send_json("POST", "/catalogs/gutenberg/refresh", None, Job)
+
 
 # -- ingest and library (M2) -------------------------------------------------------------------
 #
@@ -1414,3 +1462,83 @@ class SeriesPage(BaseModel):
 def _query(**fields: Any) -> str:
     query = urlencode({k: str(v) for k, v in fields.items() if v is not None and v != ""})
     return f"?{query}" if query else ""
+
+
+# -- public-domain catalogs (Discover) ---------------------------------------------------------
+
+CatalogKind = Literal["ebook", "audiobook"]
+
+
+class Catalog(BaseModel):
+    slug: str
+    name: str
+    homepage: str
+    enabled: bool
+    kinds: list[CatalogKind]
+    browsable: bool  # lists its newest books when searched without a query
+    full_catalog: bool  # False when only part of it can be reached; `note` says why
+    note: str | None = None
+
+
+class CatalogFormat(BaseModel):
+    url: str  # pass back to `catalog_add` to choose this format
+    media_type: str
+    size: int | None = None
+    title: str | None = None
+    extension: str = ""
+
+
+class CatalogEntry(BaseModel):
+    catalog: str
+    id: str  # may contain "/"
+    title: str
+    kind: CatalogKind
+    authors: list[str] = []
+    narrators: list[str] = []
+    language: str | None = None
+    subjects: list[str] = []
+    description: str | None = None
+    cover: str | None = None  # a server-relative signed link: see `media.catalog_cover_url`
+    source_url: str | None = None
+    rights: str | None = None
+    duration_seconds: int | None = None
+    related_urls: list[str] = []
+    formats: list[CatalogFormat] = []  # best first; search results may leave them out
+
+
+class CatalogPage(BaseModel):
+    entries: list[CatalogEntry]
+    page: int
+    has_more: bool
+    total: int | None = None
+
+
+class CatalogAdded(BaseModel):
+    item_id: uuid.UUID  # the ingest item, reviewed like an upload
+    job_id: uuid.UUID  # the download job
+    format: CatalogFormat
+
+
+class CatalogIndexStatus(BaseModel):
+    refreshed_at: datetime | None = None
+    books: int | None = None
+    error: str | None = None
+
+
+class CatalogSettings(BaseModel):
+    enabled: dict[str, bool]
+    standard_ebooks_patron: bool  # whether a Patrons Circle address is set (never shown)
+    gutenberg_index: CatalogIndexStatus
+    gutenberg_refresh_hours: float = 0
+
+
+def _slug(slug: str) -> str:
+    return quote(slug, safe="")
+
+
+def _entry_path(entry_id: str) -> str:
+    """A catalog entry id for the URL path: it may hold "/", but no empty or dot segments."""
+    parts = entry_id.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ApiError(404, "the catalog has no such book")
+    return "/".join(quote(part, safe="") for part in parts)

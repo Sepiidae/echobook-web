@@ -1,0 +1,37 @@
+{
+ "files": [
+  {
+   "name": "PrideAndPrejudicePart1_librivox.m4b",
+   "source": "original",
+   "format": "Audiobook",
+   "size": "183832053"
+  },
+  {
+   "name": "PrideAndPrejudicePart2_librivox.m4b",
+   "source": "original",
+   "format": "Audiobook",
+   "size": "217733470"
+  },
+  {
+   "name": "prideandprejudice_01-03_austen_64kb.mp3",
+   "source": "derivative",
+   "format": "64Kbps MP3",
+   "size": "9064064"
+  },
+  {
+   "name": "prideandprejudice_04-05_austen_64kb.mp3",
+   "source": "derivative",
+   "format": "64Kbps MP3",
+   "size": "6923840"
+  },
+  {
+   "name": "prideandprejudice_06_austen_64kb.mp3",
+   "source": "derivative",
+   "format": "64Kbps MP3",
+   "size": "6217856"
+  }
+ ],
+ "metadata": {
+  "identifier": "pride_and_prejudice_librivox"
+ }
+}

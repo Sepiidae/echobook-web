@@ -9,6 +9,9 @@ A browser without a signed-in session gets 401; a book the session's user can't 
 - `GET /media/books/{id}/files/{file_id}` streams a book's file, passing `Range`, `If-Range` and
   `If-None-Match` through (so `<audio>` can seek) along with 206, 304 and 416 answers.
 - `GET /media/books/{id}/cover` and `GET /media/ingest/{id}/cover` stream covers.
+- `GET /media/catalogs/{slug}/cover?src=...&sig=...` streams a public-domain catalog's cover. It
+  only ever asks the API's own cover route, which fetches nothing but links it signed itself, so
+  this is no open proxy; see `catalog_cover_url`.
 - `GET /transfer/ingest/{id}` says how much of each file has arrived (to resume an upload), and
   `PUT /transfer/ingest/{id}/files/{position}?offset=N` streams one chunk from the browser on to
   the API as it arrives. `POST /transfer/ingest/{id}/complete` finishes the upload once every
@@ -27,10 +30,10 @@ import re
 import uuid
 from collections.abc import AsyncIterator
 from typing import Literal
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlencode
 
 import httpx
-from fastapi import Request, Response
+from fastapi import Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from nicegui import app
 from starlette.background import BackgroundTask
@@ -68,6 +71,8 @@ FORWARDED = ("range", "if-range", "if-none-match")
 UPLOAD_HEADER = "x-echobook-upload"
 _FILENAME_STAR = re.compile(r"filename\*=UTF-8''([^;]+)", re.IGNORECASE)
 _FILENAME = re.compile(r'filename="([^"]*)"', re.IGNORECASE)
+_CATALOG_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_CATALOG_COVER = re.compile(r"/api/v1/catalogs/([a-z0-9][a-z0-9-]{0,39})/cover\?([^#\s]+)")
 
 
 def safe_type(media_type: str) -> str:
@@ -92,6 +97,19 @@ def disposition(filename: str, media_type: str, *, attachment: bool = False) -> 
     ascii_name = re.sub(r"[^A-Za-z0-9 ._()-]", "_", name)[:150] or "download"
     kind = "inline" if inline else "attachment"
     return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def catalog_cover_url(link: str | None) -> str | None:
+    """This server's route for a catalog entry's `cover` (the API's signed link, which needs the
+    bearer token), or None if it isn't one."""
+    match = _CATALOG_COVER.fullmatch(link or "")
+    if match is None:
+        return None
+    query = parse_qs(match.group(2))
+    src, sig = query.get("src", [""])[0], query.get("sig", [""])[0]
+    if not src or not sig:
+        return None
+    return f"/media/catalogs/{match.group(1)}/cover?" + urlencode({"src": src, "sig": sig})
 
 
 def safety_headers() -> dict[str, str]:
@@ -235,6 +253,22 @@ def register(settings: Settings) -> None:
         if isinstance(api, Response):
             return api
         return await proxy(api, request, f"/ingest/{item_id}/cover", kind="cover")
+
+    @app.get("/media/catalogs/{slug}/cover", include_in_schema=False)
+    async def catalog_cover(
+        slug: str,
+        request: Request,
+        src: str = Query(max_length=2000),
+        sig: str = Query(max_length=64),
+    ) -> Response:
+        """A catalog's cover, through the API's cover route (signed links only, images only)."""
+        if not _CATALOG_SLUG.fullmatch(slug):
+            return _error(404, "no cover")
+        api = signed_in(request)
+        if isinstance(api, Response):
+            return api
+        query = urlencode({"src": src, "sig": sig})
+        return await proxy(api, request, f"/catalogs/{slug}/cover?{query}", kind="cover")
 
     @app.get("/transfer/ingest/{item_id}", include_in_schema=False)
     async def upload_state(item_id: uuid.UUID, request: Request) -> Response:

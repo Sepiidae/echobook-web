@@ -29,6 +29,7 @@ NAV = [
     ("Library", "local_library", "/", False),
     ("Upload", "upload", "/upload", False),
     ("Review", "fact_check", "/review", False),
+    ("Discover", "explore", "/discover", False),
     ("Repositories", "folder_shared", "/repos", False),
     ("Organizations", "groups", "/orgs", False),
     ("Storage", "cloud", "/storage", False),
@@ -36,6 +37,7 @@ NAV = [
     ("Jobs", "work_history", "/jobs", False),
     ("Users", "manage_accounts", "/admin/users", True),
     ("Storage locations", "dns", "/admin/storage", True),
+    ("Catalogs", "travel_explore", "/admin/catalogs", True),
 ]
 
 
