@@ -5,6 +5,8 @@ There are no public job kinds yet, so the server gets test ones (see `registry`)
 in-process worker. `enqueue` queues jobs straight into its database, as a feature would."""
 
 import asyncio
+import gzip
+import io
 import os
 import socket
 import threading
@@ -15,10 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import httpx2
 import pytest
 import uvicorn
 from echobook_server.app import create_app
+from echobook_server.catalogs import CatalogHttp, MemoryCache
 from echobook_server.config import Settings as ServerSettings
 from echobook_server.db import make_engine, make_sessionmaker
 from echobook_server.jobs import JobContext, Registry, TaskHandle, default_registry
@@ -32,6 +36,10 @@ from nicegui.testing.user import User
 from echobook_web.api import EchoBookApi
 from echobook_web.config import Settings as WebSettings
 from echobook_web.ui import register
+
+from . import books
+
+CATALOG_FIXTURES = Path(__file__).parent / "fixtures" / "catalogs"
 
 ADMIN = "admin"
 ADMIN_PASSWORD = "correct horse battery staple"
@@ -84,11 +92,59 @@ def registry() -> Registry:
     return kinds
 
 
+def _jpeg() -> bytes:
+    """A tiny JPEG (the server checks covers are raster images by their bytes)."""
+    from PIL import Image  # the server's own dependency
+
+    out = io.BytesIO()
+    Image.new("RGB", (20, 30), (20, 90, 160)).save(out, "JPEG")
+    return out.getvalue()
+
+
+class CatalogSites:
+    """Stands in for the public-domain catalogs' sites, matched on paths only: nothing reaches
+    the network. Project Gutenberg's offline catalog is missing until `gutenberg_ready`."""
+
+    def __init__(self) -> None:
+        self.gutenberg_ready = False
+        self.requests: list[httpx.Request] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path, params = request.url.path, request.url.params
+        if path.endswith("/feeds/pg_catalog.csv.gz") and self.gutenberg_ready:
+            body = gzip.compress((CATALOG_FIXTURES / "pg_catalog.csv").read_bytes())
+            return httpx.Response(200, content=body, headers={"Content-Type": "application/gzip"})
+        if path.endswith("/1342/pg1342.rdf"):
+            body = (CATALOG_FIXTURES / "gutenberg_1342.rdf").read_bytes()
+            return httpx.Response(
+                200, content=body, headers={"Content-Type": "application/rdf+xml"}
+            )
+        if path.endswith("/1342/pg1342-images-3.epub"):
+            body = books.epub("Pride and Prejudice", "978-0-14-143951-8")
+            return httpx.Response(
+                200, content=body, headers={"Content-Type": "application/epub+zip"}
+            )
+        if path.endswith(".cover.medium.jpg") or path.startswith("/services/img/"):
+            return httpx.Response(200, content=_jpeg(), headers={"Content-Type": "image/jpeg"})
+        if path.endswith("/api/feed/audiobooks/") or path.endswith("/api/feed/audiobooks"):
+            if params.get("id") == "253" or params.get("title", "").lower().startswith("^pride"):
+                body = (CATALOG_FIXTURES / "librivox_253.json").read_bytes()
+                return httpx.Response(200, content=body)
+            return httpx.Response(404, json={"error": "Audiobooks could not be found"})
+        if path.startswith("/metadata/"):
+            return httpx.Response(
+                200, content=(CATALOG_FIXTURES / "archive_metadata.json").read_bytes()
+            )
+        return httpx.Response(404, content=b"", headers={"Content-Type": "text/plain"})
+
+
 @dataclass
 class Server:
     url: str
     app: FastAPI
     settings: ServerSettings
+    catalogs: CatalogSites
 
     @property
     def event_streams(self) -> int:
@@ -105,9 +161,18 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
         data_dir=data_dir,
         job_poll_seconds=0.05,
         job_events_poll_seconds=0.05,
+        catalog_index_refresh_hours=0,
+        catalog_request_interval_seconds=0,
         _env_file=None,
     )
-    app = create_app(settings, registry())
+    sites = CatalogSites()
+    catalog_http = CatalogHttp(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(sites.handle)),
+        cache=MemoryCache(),
+        min_interval=0,
+        max_attempts=1,
+    )
+    app = create_app(settings, registry(), catalog_http=catalog_http)
     port = _free_port()
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
     server = uvicorn.Server(config)
@@ -118,7 +183,7 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
         if not thread.is_alive() or time.monotonic() > deadline:
             raise RuntimeError("echobook-server didn't start")
         time.sleep(0.02)
-    yield Server(f"http://127.0.0.1:{port}", app, settings)
+    yield Server(f"http://127.0.0.1:{port}", app, settings, sites)
     server.should_exit = True
     thread.join(timeout=10)
 
