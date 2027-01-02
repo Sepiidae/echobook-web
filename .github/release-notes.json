@@ -2,7 +2,7 @@
   "product": "EchoBook Web",
   "compatibility": {
     "API": "/api/v1",
-    "Minimum server": "0.5.0 (the reader, progress sync, bookmarks, read-along and EPUB/comic pages need the server's reading endpoints, added in 0.5.0)",
+    "Minimum server": "0.6.0 (hiding a book from Continue needs the server's hide endpoint, added in 0.6.0; the reader, progress sync, bookmarks, read-along and EPUB/comic pages need 0.5.0 or newer)",
     "Tested with": "the platform release in Sepiidae/echobook docs/releases/COMPATIBILITY.md that lists this version"
   }
 }
