@@ -354,7 +354,7 @@ class Row:
             self.card.style("outline: 2px solid var(--q-primary); outline-offset: 1px")
             self.card.props('aria-current="true"')
             ui.run_javascript(
-                f'document.getElementById("c{self.card.id}")?.scrollIntoView({{block: "nearest"}})'
+                f"getHtmlElement({self.card.id})?.scrollIntoView({{block: 'nearest'}})"
             )
         else:
             self.card.style(remove="outline: 2px solid var(--q-primary); outline-offset: 1px")
