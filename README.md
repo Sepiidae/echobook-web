@@ -1,13 +1,57 @@
 # EchoBook web client
 
-The web client for [EchoBook](https://github.com/Sepiidae/echobook), built in Python with
-[NiceGUI](https://nicegui.io) (Material Design through Quasar). **It's the only client that writes.**
-Use it to upload books and audio, review and approve metadata and covers, and manage repositories,
-storage, sharing, users, groups and backups. It talks to
-[echobook-server](https://github.com/Sepiidae/echobook-server) only through the REST API.
+EchoBook exists to give people a great reading experience, a great listening experience, and the
+two together, whatever their eyes, ears or devices. This web client is where you look after an
+[EchoBook server](https://github.com/Sepiidae/echobook-server) library from any browser: upload
+books and audio, review what the server found, organise repos, and share them. **It's the only
+client that writes**; the [desktop and Android apps](https://github.com/Sepiidae/echobook-clients)
+are for reading and listening. It is built in Python with [NiceGUI](https://nicegui.io) (Material
+Design through Quasar) and talks to the server only through its REST API. Why we build it:
+[the EchoBook Manifesto](https://github.com/Sepiidae/echobook/blob/main/MANIFESTO.md). User guides
+are in [echobook/docs/guide](https://github.com/Sepiidae/echobook/tree/main/docs/guide).
 
-> **Status:** scaffolding (milestone M0). The plan is in
-> [echobook/docs/ARCHITECTURE.md](https://github.com/Sepiidae/echobook/blob/main/docs/ARCHITECTURE.md).
+## Features
+
+**Available now**
+
+- **First-run setup** that creates the administrator, sign-in with a password and optional
+  two-factor codes (authenticator app or recovery codes), and an account page for your profile,
+  password, two-factor sign-in and signed-in devices.
+- **Uploads:** drag and drop files or whole folders. Books are grouped by the folder they sit in
+  (with "CD 1" and "Disc 2" folders merged), and you can combine, split and rename them before
+  uploading. Uploads are chunked and resumable, show per-file progress, and can be picked up
+  again after the page is closed.
+- **Fast review:** a list with checkboxes, sorting by age or confidence, "Select high confidence
+  without duplicates", bulk approve and reject, and keyboard shortcuts (`j`/`k` move, `x` select,
+  `a` approve, `e` edit, `Shift+A` approve selected). Each upload also has a detail page showing
+  where every field came from, duplicate warnings, a full metadata editor, and "Add to an
+  existing book".
+- **Library:** books, authors and series per repo, with search, filters, sorting, grid or list
+  view, book pages with details and file downloads, and metadata editing.
+- **Listening in the browser:** a simple audiobook player on the book page with tracks and
+  chapters, 30-second skips and speeds from 0.75x to 2x.
+- **Repos and sharing:** create repos, choose their folder layout, share them with people or
+  groups (read, add and edit, or manage), and turn on DLNA for a repo.
+- **Administration:** users, organizations and groups, storage locations with health checks, and
+  grants of space with quotas.
+- **Jobs:** live progress for background work, with pause, resume, retry, priority and cancel.
+- **Accessible by design:** follows your system's light or dark mode, a label and tooltip on
+  every icon-only button, status in words as well as colour, and live announcements for screen
+  readers.
+
+**Coming soon** (in open pull requests)
+
+- Read and listen in the browser: EPUB, PDF and comic readers with light, sepia and dark pages,
+  text size and fonts, an audio bar with a sleep timer, progress sync, bookmarks and highlights,
+  and **read-along** that highlights the passage being spoken
+  ([#35](https://github.com/Sepiidae/echobook-web/pull/35)).
+- A dark Material 3 theme with a light option, a navigation rail, home shelves and search
+  ([#36](https://github.com/Sepiidae/echobook-web/pull/36)).
+
+**Planned** (see the [plan](https://github.com/Sepiidae/echobook/blob/main/docs/ARCHITECTURE.md)):
+pages for audiobook generation, imports from other servers, backups, and sign-in providers, and
+a Discover page for the public-domain catalogs (Project Gutenberg, Standard Ebooks and LibriVox),
+which the server already offers.
 
 ## Run it
 
