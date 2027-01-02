@@ -61,13 +61,21 @@ def _zip(entries: list[tuple[str, bytes]]) -> bytes:
     return buffer.getvalue()
 
 
-def epub(title: str = "The Left Hand of Darkness", isbn: str = "978-0-306-40615-7") -> bytes:
+def epub(
+    title: str = "The Left Hand of Darkness",
+    isbn: str = "978-0-306-40615-7",
+    subjects: tuple[str, ...] = (),
+) -> bytes:
     """An EPUB 3 by Le Guin in the Hainish Cycle (#4), narrated by George Guidall."""
+    opf = OPF3.format(title=title, isbn=isbn)
+    if subjects:
+        tags = "".join(f"<dc:subject>{s}</dc:subject>" for s in subjects)
+        opf = opf.replace("<dc:language>", tags + "<dc:language>", 1)
     return _zip(
         [
             ("mimetype", b"application/epub+zip"),
             ("META-INF/container.xml", CONTAINER),
-            ("OEBPS/content.opf", OPF3.format(title=title, isbn=isbn).encode()),
+            ("OEBPS/content.opf", opf.encode()),
             ("OEBPS/nav.xhtml", NAV),
             ("OEBPS/text/ch1.xhtml", b"<html/>"),
             ("OEBPS/images/cover.jpg", JPEG),
@@ -288,3 +296,59 @@ def pdf(pages: int = 3, title: str = "On Growth and Form") -> bytes:
         % (len(offsets) + 1, info_number, xref)
     )
     return out.getvalue()
+
+
+GUTENBERG_COVER = "6498411018514790167_cover.jpg"
+# Project Gutenberg's cover page (ebookmaker), exactly as its EPUBs have it.
+GUTENBERG_WRAPPER = (
+    '<div class="x-ebookmaker-cover"><svg xmlns="http://www.w3.org/2000/svg" '
+    'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 677 1000" width="100%" '
+    'height="100%" preserveAspectRatio="xMidYMid meet"><image width="677" height="1000" '
+    f'xlink:href="{GUTENBERG_COVER}"/></svg></div>'
+)
+GUTENBERG_OPF = """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="id">http://www.gutenberg.org/1342</dc:identifier>
+    <dc:title>Pride and Prejudice</dc:title>
+    <dc:creator>Jane Austen</dc:creator>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="coverpage-wrapper" href="wrap0000.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cover" href="{cover}" media-type="image/jpeg" properties="cover-image"/>
+  </manifest>
+  <spine><itemref idref="coverpage-wrapper"/><itemref idref="ch1"/></spine>
+</package>"""
+
+
+def gutenberg_epub() -> bytes:
+    """Laid out like Project Gutenberg's EPUBs: an SVG cover page first (xlink:href image)."""
+    page = (
+        '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml">'
+        "<head><title>Cover</title></head><body>{}</body></html>"
+    )
+    paragraphs = "".join(
+        f"<p>It is a truth universally acknowledged ({n}), that a single man in possession of a "
+        "good fortune, must be in want of a wife.</p>"
+        for n in range(8)
+    )
+    nav = (
+        '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" '
+        'xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>'
+        '<li><a href="wrap0000.xhtml">Cover</a></li><li><a href="ch1.xhtml">Chapter I</a></li>'
+        "</ol></nav></body></html>"
+    )
+    return _zip(
+        [
+            ("mimetype", b"application/epub+zip"),
+            ("META-INF/container.xml", CONTAINER),
+            ("OEBPS/content.opf", GUTENBERG_OPF.format(cover=GUTENBERG_COVER).encode()),
+            ("OEBPS/nav.xhtml", nav.encode()),
+            ("OEBPS/wrap0000.xhtml", page.format(GUTENBERG_WRAPPER).encode()),
+            ("OEBPS/ch1.xhtml", page.format(f"<h1>Chapter I</h1>{paragraphs}").encode()),
+            (f"OEBPS/{GUTENBERG_COVER}", png(677, 1000)),
+        ]
+    )

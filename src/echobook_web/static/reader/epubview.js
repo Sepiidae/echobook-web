@@ -52,6 +52,14 @@
   // Remove everything that could run, load from elsewhere, or navigate, from `doc` (a chapter
   // at `path` in the archive); point resources at `urlOf(path)`.
   function sanitize(doc, path, urlOf) {
+    // The URLs made here, so none is ever taken for a path in the book and resolved again.
+    const made = new Set();
+    const point = (target) => {
+      const url = urlOf(target);
+      made.add(url);
+      return url;
+    };
+    point.made = made;
     const all = Array.from(doc.getElementsByTagName("*"));
     for (const element of all) {
       const name = (element.localName || "").toLowerCase();
@@ -77,21 +85,16 @@
         element.removeAttribute("href");
         element.removeAttributeNS(XLINK, "href");
       } else if (name === "img" || name === "input") {
-        rewrite(element, "src", path, urlOf);
+        rewrite(element, "src", path, point);
       } else if (name === "image" || name === "use" || name === "feimage") {
-        for (const attr of ["href", "xlink:href"]) {
-          const value = element.getAttribute(attr);
-          if (value === null) continue;
-          if (name === "use" && value.startsWith("#")) continue;
-          const target = core.resolvePath(path, value);
-          if (target === null) element.removeAttribute(attr);
-          else element.setAttribute(attr, urlOf(target));
-        }
-        const namespaced = element.getAttributeNS(XLINK, "href");
-        if (namespaced !== null && !(name === "use" && namespaced.startsWith("#"))) {
-          const target = core.resolvePath(path, namespaced);
-          if (target === null) element.removeAttributeNS(XLINK, "href");
-          else element.setAttributeNS(XLINK, "xlink:href", urlOf(target));
+        // Every href, plain or xlink:, rewritten exactly once (one pass over the attributes:
+        // reading `xlink:href` by name and then by namespace would see the same attribute twice).
+        for (const attribute of Array.from(element.attributes)) {
+          if ((attribute.localName || attribute.name).toLowerCase() !== "href") continue;
+          if (name === "use" && attribute.value.trim().startsWith("#")) continue;
+          const value = pointAt(path, attribute.value, point);
+          if (value === null) element.removeAttributeNode(attribute);
+          else attribute.value = value;
         }
       } else if (name === "a" || name === "area") {
         const href = element.getAttribute("href") ?? element.getAttributeNS(XLINK, "href");
@@ -104,11 +107,11 @@
           element.setAttribute("tabindex", "0");
         }
       } else if (name === "style") {
-        element.textContent = rewriteCss(element.textContent || "", path, urlOf);
+        element.textContent = rewriteCss(element.textContent || "", path, point);
       }
       const style = element.getAttribute("style");
       if (style && /url\s*\(|expression|@import/i.test(style)) {
-        element.setAttribute("style", rewriteCss(style, path, urlOf));
+        element.setAttribute("style", rewriteCss(style, path, point));
       }
     }
     return doc;
@@ -147,12 +150,23 @@
     return new XMLSerializer().serializeToString(doc);
   }
 
-  function rewrite(element, attr, path, urlOf) {
+  function rewrite(element, attr, path, point) {
     const value = element.getAttribute(attr);
     if (value === null) return;
-    const target = core.resolvePath(path, value);
-    if (target === null) element.removeAttribute(attr);
-    else element.setAttribute(attr, urlOf(target));
+    const rewritten = pointAt(path, value, point);
+    if (rewritten === null) element.removeAttribute(attr);
+    else if (rewritten !== value) element.setAttribute(attr, rewritten);
+  }
+
+  // What a resource reference in the book becomes: the proxy URL of the entry it names, or null
+  // to drop it. A URL already made (`point.made`) and inline images (data:) stay as they are:
+  // they are never resolved as paths in the book again.
+  function pointAt(path, value, point) {
+    const trimmed = String(value).trim();
+    if (point.made && point.made.has(trimmed)) return trimmed;
+    if (INLINE_DATA.test(trimmed)) return trimmed;
+    const target = core.resolvePath(path, trimmed);
+    return target === null ? null : point(target);
   }
 
   // CSS escapes that spell ordinary characters ("u\72l(", "\40import") are decoded first, so a
@@ -174,6 +188,7 @@
     const point = (value) => {
       const trimmed = value.trim();
       if (INLINE_DATA.test(trimmed)) return `url("${trimmed}")`;
+      if (urlOf.made && urlOf.made.has(trimmed)) return `url("${trimmed}")`;
       const target = core.resolvePath(path, trimmed);
       return target === null ? "none" : `url("${urlOf(target)}")`;
     };

@@ -201,10 +201,17 @@ body { --card: 160px; }
    NiceGUI puts those in the last cascade layer; for !important the first layer wins, and that
    is "theme". (Plain rules stay outside any layer, where they beat every layer.) */
 @layer theme {
-  /* Filled accent colours: dark text on the light tones of the dark theme. */
-  .body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning).text-white,
-  .body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning) .text-white {
+  /* Anything filled with a brand colour (chips, badges, avatars, buttons, banners) takes that
+     fill's foreground, whatever text colour a page asked for: dark on the light tones of the
+     dark theme, white on the deep tones of the light one. At least 4.5:1 either way (the layout
+     test checks every page). */
+  :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning),
+  :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning) :is(.text-white, .text-black) {
     color: var(--eb-on-brand) !important;
+  }
+  /* Icons in filled chips follow the chip's text, not Quasar's grey. */
+  :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning) .q-chip__icon {
+    color: inherit !important;
   }
   /* Focus is always visible, on dark as on light. */
   :focus-visible { outline: 2px solid var(--eb-primary) !important; outline-offset: 2px; }
