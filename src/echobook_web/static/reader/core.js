@@ -308,6 +308,7 @@
       this.since = null; // when the oldest unsaved change was made
       this.inFlight = null;
       this.conflict = null; // the server's position while a 409 waits for an answer
+      this.controller = null; // aborts the save in flight
     }
 
     // The server's position, read on opening (or chosen after a conflict).
@@ -336,17 +337,28 @@
       }, wait);
     }
 
+    // The page is going away: save `position` (or what is waiting) at once, as keepalive.
+    leave(position) {
+      if (position && validLocator(position.locator) && (this.pending || key(position) !== this.saved)) {
+        this.pending = position;
+      }
+      return this.flush({ keepalive: true });
+    }
+
+    // Save now. Normally after the save in flight (so it builds on that answer); but with
+    // `keepalive` (the page is going away and may be frozen at any moment) at once: the save
+    // in flight, which holds an older position, is aborted rather than waited for.
     async flush(options = {}) {
       if (this.timer !== null) {
         this.clearTimer(this.timer);
         this.timer = null;
       }
       if (this.conflict || !this.pending) return this.inFlight;
-      if (this.inFlight) {
-        // Save again once the one in flight is done (with its answer's updated_at as the base).
+      if (this.inFlight && !options.keepalive) {
         await this.inFlight.catch(() => {});
         return this.flush(options);
       }
+      if (this.inFlight && this.controller) this.controller.abort();
       const position = this.pending;
       this.pending = null;
       this.since = null;
@@ -357,15 +369,21 @@
         base_updated_at: this.base,
         ...(position.extra || {}),
       };
-      this.inFlight = (async () => {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      this.controller = controller;
+      const sendOptions = { ...options };
+      if (controller) sendOptions.signal = controller.signal;
+      const mine = (async () => {
         let answer;
         try {
-          answer = await this.send(body, options);
+          answer = await this.send(body, sendOptions);
         } catch (error) {
+          if (controller && controller.signal.aborted) return; // replaced by a newer save
           if (!this.pending) this.pending = position; // try again with the next change
           this.onError(error);
           return;
         }
+        if (controller && controller.signal.aborted) return;
         if (answer.status >= 200 && answer.status < 300) {
           this.saved = key(position);
           if (answer.body && answer.body.updated_at) this.base = answer.body.updated_at;
@@ -378,10 +396,12 @@
           this.onError(Object.assign(new Error(detailOf(answer.body) || `HTTP ${answer.status}`), { status: answer.status }));
         }
       })();
+      this.inFlight = mine;
       try {
-        await this.inFlight;
+        await mine;
       } finally {
-        this.inFlight = null;
+        if (this.inFlight === mine) this.inFlight = null;
+        if (this.controller === controller) this.controller = null;
       }
     }
 

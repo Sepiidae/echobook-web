@@ -183,6 +183,21 @@ async def test_reader_page_shows_an_epub_in_a_frame_that_cannot_run_scripts(
     assert [a["text"]["fragment"] for a in sync["anchors"]] == ["s1", "s2", "s1", "s2"]
 
 
+async def test_pdfjs_support_files_are_served_locally(web: User) -> None:
+    """pdf.js loads CJK maps, fonts, the JPEG 2000 decoder and the CMYK profile from here."""
+    for path in (
+        "pdf.min.mjs",
+        "cmaps/UniJIS-UTF16-H.bcmap",
+        "standard_fonts/FoxitSerif.pfb",
+        "wasm/openjpeg.wasm",
+        "wasm/openjpeg_nowasm_fallback.js",
+        "iccs/CGATS001Compat-v2-micro.icc",
+    ):
+        answer = await web.http_client.get(f"/static/echobook/vendor/pdfjs/{path}")
+        assert answer.status_code == 200, path
+        assert answer.content, path
+
+
 async def test_reader_pages_for_comics_pdfs_and_audio(web: User, library: Library) -> None:
     api, repo = library.admin, library.repo
     comic = await add_book(api, repo.id, [("nemo.cbz", books.cbz(pages=5))])

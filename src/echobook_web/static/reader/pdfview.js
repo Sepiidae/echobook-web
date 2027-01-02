@@ -6,6 +6,25 @@
   const core = root.EchoBookCore;
   const BASE = "/static/echobook/vendor/pdfjs/";
 
+  // What pdf.js is told: everything it may fetch comes from this server (CMaps for CJK text,
+  // standard fonts, the JPEG 2000 / JBIG2 decoders and colour profiles, all vendored in
+  // static/vendor/pdfjs), and no eval, XFA or scripting.
+  function documentOptions(url, prefix = "") {
+    const base = prefix + BASE;
+    return {
+      url: prefix + url,
+      isEvalSupported: false,
+      enableXfa: false,
+      disableAutoFetch: true,
+      withCredentials: true,
+      cMapUrl: base + "cmaps/",
+      cMapPacked: true,
+      standardFontDataUrl: base + "standard_fonts/",
+      wasmUrl: base + "wasm/",
+      iccUrl: base + "iccs/",
+    };
+  }
+
   class PdfView {
     // options: {container, url, onRelocate}
     constructor(options) {
@@ -28,13 +47,7 @@
       const lib = await import(prefix + BASE + "pdf.min.mjs");
       lib.GlobalWorkerOptions.workerSrc = prefix + BASE + "pdf.worker.min.mjs";
       this.lib = lib;
-      this.pdf = await lib.getDocument({
-        url: (root.path_prefix || "") + this.url,
-        isEvalSupported: false,
-        enableXfa: false,
-        disableAutoFetch: true,
-        withCredentials: true,
-      }).promise;
+      this.pdf = await lib.getDocument(documentOptions(this.url, prefix)).promise;
       this.pages = this.pdf.numPages;
       try {
         this.toc = await this.outline(await this.pdf.getOutline(), 0);
@@ -161,5 +174,5 @@
     }
   }
 
-  root.EchoBookPdf = { PdfView };
+  root.EchoBookPdf = { PdfView, documentOptions, BASE };
 })(typeof window !== "undefined" ? window : globalThis);

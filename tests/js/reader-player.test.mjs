@@ -252,7 +252,7 @@ test("book CSS is pointed at the proxy, and can't import or reach elsewhere", ()
   assert.ok(out.includes('url("/proxy/OEBPS/fonts/f.woff2")'));
   assert.ok(!out.includes("tracker.example"));
   assert.ok(!out.includes("expression("));
-  assert.ok(out.includes("url(data:image/png;base64,AAAA)"), "inline images may stay");
+  assert.ok(out.includes('url("data:image/png;base64,AAAA")'), "inline images may stay");
 });
 
 test("comic spreads: the cover alone, then pairs", () => {
@@ -273,4 +273,90 @@ test("the EPUB view locks down any frame it is given, whatever its sandbox said"
     new EpubView({ frame, bookId: "b", fileId: "f" });
     assert.equal(attributes.get("sandbox"), "allow-same-origin", `from ${given}`);
   }
+});
+
+test("escaped url( and image-set() strings in book CSS are caught too", () => {
+  const { rewriteCss, unescapeCss } = load("core.js", "epubview.js").EchoBookEpub;
+  const urlOf = (path) => `/proxy/${path}`;
+  assert.equal(unescapeCss("u\\72l(x) \\75 rl(y) \\\"kept"), 'url(x) url(y) \\"kept');
+  const css = `a { background: u\\72l(https://tracker.example/a.gif) }
+    b { background: \\75\\72\\6c(https://tracker.example/b.gif) }
+    c { background: image-set("https://tracker.example/c.png" 1x, '../img/c2.png' 2x) }
+    d { background: -webkit-image-set(url(https://tracker.example/d.png) 1x) }
+    e { width: e\\78pression(alert(1)) }
+    @\\69mport "https://evil.example/x.css";`;
+  const out = rewriteCss(css, "OEBPS/css/book.css", urlOf);
+  assert.ok(!out.includes("tracker.example"), out);
+  assert.ok(!out.includes("evil.example"), out);
+  assert.ok(!/expression\s*\(/i.test(out), out);
+  assert.ok(out.includes('url("/proxy/OEBPS/img/c2.png")'), out);
+});
+
+test("the spine: linear items in order, footnotes and other pages kept aside", () => {
+  const { buildSpine, linearNeighbour, linearPosition, linearAt } = load("core.js", "epubview.js").EchoBookEpub;
+  const item = (id, path, type = "application/xhtml+xml", properties = []) => [id, { id, path, type, properties }];
+  const manifest = new Map([
+    item("c1", "ch1.xhtml"), item("notes", "notes.xhtml"), item("c2", "ch2.xhtml"),
+    item("nav", "nav.xhtml", "application/xhtml+xml", ["nav"]), item("extra", "extra.xhtml"),
+    item("img", "a.png", "image/png"),
+  ]);
+  const spine = buildSpine([{ idref: "c1" }, { idref: "notes", linear: "no" }, { idref: "c2" }], manifest);
+  assert.deepEqual(JSON.parse(JSON.stringify(spine.map((s) => [s.path, s.linear]))), [["ch1.xhtml", true], ["notes.xhtml", false], ["ch2.xhtml", true], ["extra.xhtml", false]]);
+  assert.equal(linearNeighbour(spine, 0, 1), 2, "next skips the footnotes");
+  assert.equal(linearNeighbour(spine, 2, -1), 0);
+  assert.equal(linearNeighbour(spine, 2, 1), -1);
+  assert.deepEqual({ ...linearPosition(spine, 2) }, { index: 1, length: 2 });
+  assert.deepEqual({ ...linearAt(spine, 0.75) }, { index: 2, progression: 0.5 });
+  assert.deepEqual({ ...linearAt(spine, 1) }, { index: 2, progression: 1 });
+});
+
+test("SVG images are picked out for cleaning; nothing else is", () => {
+  const { svgTarget } = load("core.js", "epubview.js").EchoBookEpub;
+  assert.equal(svgTarget("OEBPS/text/ch1.xhtml", "../images/map.svg"), "OEBPS/images/map.svg");
+  assert.equal(svgTarget("OEBPS/text/ch1.xhtml", "../images/MAP.SVGZ"), "OEBPS/images/MAP.SVGZ");
+  assert.equal(svgTarget("OEBPS/text/ch1.xhtml", "../images/a.png"), null);
+  assert.equal(svgTarget("OEBPS/text/ch1.xhtml", "../../../../etc/x.svg"), null);
+  assert.equal(svgTarget("OEBPS/text/ch1.xhtml", null), null);
+});
+
+test("PDFs get their CJK maps, fonts, decoders and colour profile from the vendored copy", () => {
+  const context = vm.createContext({ console });
+  vm.runInContext(read("pdfview.js"), context);
+  const { documentOptions, BASE } = context.EchoBookPdf;
+  const options = documentOptions("/media/books/b/files/f", "");
+  assert.equal(options.url, "/media/books/b/files/f");
+  assert.equal(options.isEvalSupported, false);
+  assert.equal(options.cMapPacked, true);
+  const vendor = new URL("../../src/echobook_web/static/vendor/pdfjs/", import.meta.url);
+  const wanted = { cMapUrl: "cmaps/", standardFontDataUrl: "standard_fonts/", wasmUrl: "wasm/", iccUrl: "iccs/" };
+  for (const [option, folder] of Object.entries(wanted)) {
+    assert.equal(options[option], BASE + folder, option);
+  }
+  for (const file of ["cmaps/UniJIS-UTF16-H.bcmap", "standard_fonts/FoxitSerif.pfb", "wasm/openjpeg.wasm", "wasm/openjpeg_nowasm_fallback.js", "iccs/CGATS001Compat-v2-micro.icc"]) {
+    assert.ok(readFileSync(new URL(file, vendor)).length > 0, file);
+  }
+});
+
+test("a footnote open in the reader is never saved as the reading position", () => {
+  const saved = [];
+  const context = vm.createContext({
+    console,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    document: { querySelector: () => null },
+    addEventListener: () => {},
+  });
+  context.window = context;
+  vm.runInContext(read("core.js"), context);
+  vm.runInContext(read("reader.js"), context);
+  const reader = new context.EchoBookReader.Reader({ book_id: "b", mode: "read", view: { file_id: "f", kind: "epub" } });
+  reader.saver = { update: (position) => saved.push(position) };
+  const locator = { type: "epub", href: "notes.xhtml", progression: 0, total_progression: 0.5 };
+  reader.view = { item: { linear: false }, locator };
+  reader.moved({ label: "Notes", percent: 0.5, transient: true });
+  assert.equal(reader.current(), null);
+  assert.equal(saved.length, 0);
+  reader.view = { item: { linear: true }, locator: { ...locator, href: "ch2.xhtml" } };
+  reader.moved({ label: "Chapter 2", percent: 0.5 });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].locator.href, "ch2.xhtml");
 });

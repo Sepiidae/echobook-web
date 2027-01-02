@@ -6,7 +6,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 function load() {
-  const context = vm.createContext({ console });
+  const context = vm.createContext({ console, AbortController });
   const source = readFileSync(new URL("../../src/echobook_web/static/reader/core.js", import.meta.url), "utf8");
   vm.runInContext(source, context);
   return context.EchoBookCore;
@@ -263,7 +263,7 @@ test("flush saves now (pause, page hide), keepalive passed on", async () => {
   saver.update(at(7));
   await saver.flush({ keepalive: true });
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].opts, { keepalive: true });
+  assert.equal(sent[0].opts.keepalive, true);
   await saver.flush();
   assert.equal(sent.length, 1, "nothing new to save");
 });
@@ -337,6 +337,43 @@ test("saves never overlap", async () => {
   await second;
   assert.equal(sent.length, 2);
   assert.equal(sent[1].body.base_updated_at, "t1");
+});
+
+test("leaving the page saves at once, aborting the older save in flight", async () => {
+  const signals = [];
+  const hang = (body, opts) => new Promise((resolve, reject) => {
+    opts.signal.addEventListener("abort", () => reject(new Error("aborted")));
+  });
+  const { saver, sent, errors } = saverWith([hang], {
+    send: async (body, opts) => {
+      sent.push({ body: JSON.parse(JSON.stringify(body)), opts });
+      signals.push(opts.signal);
+      return sent.length === 1 ? hang(body, opts) : { status: 200, body: { updated_at: "t2" } };
+    },
+  });
+  saver.update(at(2));
+  const first = saver.flush();
+  await settle();
+  assert.equal(sent.length, 1);
+  await saver.leave(at(3));
+  assert.equal(sent.length, 2, "sent without waiting for the first");
+  assert.equal(sent[1].body.locator.page, 3);
+  assert.equal(sent[1].opts.keepalive, true);
+  assert.ok(signals[0].aborted, "the older save was aborted");
+  assert.ok(!signals[1].aborted);
+  await first;
+  assert.equal(errors.length, 0, "an aborted save isn't an error");
+  assert.equal(saver.base, "t2");
+  await saver.leave(at(3));
+  assert.equal(sent.length, 2, "nothing new: nothing sent");
+});
+
+test("leaving with nothing new still sends what is waiting", async () => {
+  const { saver, sent } = saverWith([]);
+  saver.update(at(4));
+  await saver.leave(null);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.locator.page, 4);
 });
 
 test("the server's place is found in each conflict body shape", () => {

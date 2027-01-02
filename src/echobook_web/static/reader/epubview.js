@@ -68,7 +68,15 @@
           element.removeAttributeNode(attribute);
         }
       }
-      if (name === "img" || name === "input") {
+      if (name === "img" && svgTarget(path, element.getAttribute("src"))) {
+        // Shown later from a cleaned copy (see svgUrl): never straight from the book.
+        element.setAttribute("data-eb-svg", svgTarget(path, element.getAttribute("src")));
+        element.removeAttribute("src");
+      } else if (name === "image" && svgTarget(path, element.getAttribute("href") ?? element.getAttributeNS(XLINK, "href"))) {
+        element.setAttribute("data-eb-svg", svgTarget(path, element.getAttribute("href") ?? element.getAttributeNS(XLINK, "href")));
+        element.removeAttribute("href");
+        element.removeAttributeNS(XLINK, "href");
+      } else if (name === "img" || name === "input") {
         rewrite(element, "src", path, urlOf);
       } else if (name === "image" || name === "use" || name === "feimage") {
         for (const attr of ["href", "xlink:href"]) {
@@ -106,6 +114,39 @@
     return doc;
   }
 
+  // The archive path of an SVG image, or null.
+  function svgTarget(path, value) {
+    if (value === null || value === undefined) return null;
+    const target = core.resolvePath(path, value);
+    return target && /\.svgz?$/i.test(target) ? target : null;
+  }
+
+  // An SVG from a book, made safe to show as an image: scripts, foreign content, handlers and
+  // every reference outside the image itself removed. It is only ever shown through <img> (from
+  // a blob: URL typed image/svg+xml), where SVG can neither run script nor load anything, so
+  // this cleaning is a second line. Returns the SVG text, or null if it doesn't parse.
+  function cleanSvg(text) {
+    const doc = new DOMParser().parseFromString(String(text), "image/svg+xml");
+    if (doc.getElementsByTagName("parsererror").length || !doc.documentElement) return null;
+    for (const element of Array.from(doc.getElementsByTagName("*"))) {
+      const name = (element.localName || "").toLowerCase();
+      if (DROP.has(name) || name === "foreignobject" || name === "style") {
+        element.remove();
+        continue;
+      }
+      for (const attribute of Array.from(element.attributes)) {
+        const attr = attribute.name.toLowerCase();
+        const local = (attribute.localName || attr).toLowerCase();
+        const value = attribute.value.trim();
+        const outside = (local === "href" || local === "src") && !value.startsWith("#") && !INLINE_DATA.test(value);
+        if (attr.startsWith("on") || outside || unsafeUrl(value) || (local === "style" && /url\s*\(|@import/i.test(value))) {
+          element.removeAttributeNode(attribute);
+        }
+      }
+    }
+    return new XMLSerializer().serializeToString(doc);
+  }
+
   function rewrite(element, attr, path, urlOf) {
     const value = element.getAttribute(attr);
     if (value === null) return;
@@ -114,16 +155,35 @@
     else element.setAttribute(attr, urlOf(target));
   }
 
-  // CSS from a book: url()s resolved against the style's own path and pointed at the route;
-  // @import and anything outside the book dropped.
+  // CSS escapes that spell ordinary characters ("u\72l(", "\40import") are decoded first, so a
+  // disguised url( or @import can't slip past. Escaped quotes, backslashes and line breaks stay
+  // escaped, so strings keep their shape.
+  function unescapeCss(css) {
+    return String(css).replace(/\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\([^0-9a-fA-F\n\r\f])/g, (match, hex, plain) => {
+      const code = hex ? parseInt(hex, 16) : null;
+      const char = hex ? (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd") : plain;
+      return /["'\\\n\r\f]/.test(char) ? match : char;
+    });
+  }
+
+  const INLINE_DATA = /^data:(image\/(png|jpe?g|gif|webp)|font\/|application\/font)/i;
+
+  // CSS from a book: url()s (and image-set() strings) resolved against the style's own path and
+  // pointed at the route; @import and anything outside the book dropped.
   function rewriteCss(css, path, urlOf) {
-    return String(css)
+    const point = (value) => {
+      const trimmed = value.trim();
+      if (INLINE_DATA.test(trimmed)) return `url("${trimmed}")`;
+      const target = core.resolvePath(path, trimmed);
+      return target === null ? "none" : `url("${urlOf(target)}")`;
+    };
+    return unescapeCss(css)
       .replace(/@import[^;]*;?/gi, "")
       .replace(/expression\s*\(/gi, "(")
-      .replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (match, quote, value) => {
-        if (/^data:(image\/(png|jpe?g|gif|webp)|font\/|application\/font)/i.test(value.trim())) return match;
-        const target = core.resolvePath(path, value);
-        return target === null ? "none" : `url("${urlOf(target)}")`;
+      .replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (match, quote, value) => point(value))
+      .replace(/((?:-webkit-)?image-set)\(((?:[^()]|\([^()]*\))*)\)/gi, (match, name, args) => {
+        const rewritten = args.replace(/(^|,)(\s*)(['"])([^'"]*)\3/g, (m, lead, space, q, value) => `${lead}${space}${point(value)}`);
+        return `${name}(${rewritten})`;
       });
   }
 
@@ -186,6 +246,59 @@
     return started ? range : null;
   }
 
+  // -- the reading order --------------------------------------------------------------------
+
+  // Every spine item in order, linear or not, then any other (X)HTML in the manifest, which only
+  // links reach (footnotes, say). `linear` ones are paged through and count toward progress;
+  // the others are shown when a link leads there, and their positions are never saved.
+  // `refs`: [{idref, linear}]; `manifest`: Map id -> {path, type, properties}.
+  function buildSpine(refs, manifest) {
+    const out = [];
+    const seen = new Set();
+    for (const ref of refs) {
+      const item = manifest.get(ref.idref);
+      if (!item || !item.path || !/html|xml/.test(item.type) || seen.has(item.path)) continue;
+      seen.add(item.path);
+      out.push({ ...item, linear: ref.linear !== "no" });
+    }
+    for (const item of manifest.values()) {
+      if (!item.path || !/html/.test(item.type) || seen.has(item.path)) continue;
+      if ((item.properties || []).includes("nav")) continue;
+      seen.add(item.path);
+      out.push({ ...item, linear: false });
+    }
+    return out;
+  }
+
+  // The next (step 1) or previous (step -1) linear item from `index`, or -1.
+  function linearNeighbour(spine, index, step) {
+    for (let i = index + step; i >= 0 && i < spine.length; i += step) {
+      if (spine[i].linear) return i;
+    }
+    return -1;
+  }
+
+  // Where item `index` sits among the linear items: {index, length} (for total_progression).
+  function linearPosition(spine, index) {
+    let before = 0;
+    let length = 0;
+    for (const [i, item] of spine.entries()) {
+      if (!item.linear) continue;
+      if (i < index) before++;
+      length++;
+    }
+    return { index: before, length: Math.max(1, length) };
+  }
+
+  // The linear item at `share` (0..1) of the book, and how far into it: {index, progression}.
+  function linearAt(spine, share) {
+    const linear = spine.map((item, i) => (item.linear ? i : -1)).filter((i) => i >= 0);
+    if (!linear.length) return { index: 0, progression: 0 };
+    const at = core.clamp(Number(share) || 0, 0, 1) * linear.length;
+    const k = Math.min(linear.length - 1, Math.floor(at));
+    return { index: linear[k], progression: core.clamp(at - k, 0, 1) };
+  }
+
   class EpubView {
     // options: {frame (an <iframe sandbox="allow-same-origin">), bookId, fileId,
     //           onRelocate(position), onTap({href, fragment, char}) -> bool, onReady}
@@ -236,11 +349,12 @@
       }
       const spineElement = opf.getElementsByTagName("spine")[0];
       this.direction = spineElement && spineElement.getAttribute("page-progression-direction") === "rtl" ? "rtl" : "ltr";
-      this.spine = Array.from(opf.getElementsByTagName("itemref"))
-        .filter((ref) => ref.getAttribute("linear") !== "no")
-        .map((ref) => manifest.get(ref.getAttribute("idref")))
-        .filter((item) => item && item.path && /html|xml/.test(item.type));
-      if (!this.spine.length) throw new Error("This EPUB has nothing to read.");
+      const refs = Array.from(opf.getElementsByTagName("itemref")).map((ref) => ({
+        idref: ref.getAttribute("idref"),
+        linear: ref.getAttribute("linear"),
+      }));
+      this.spine = buildSpine(refs, manifest);
+      if (!this.spine.some((item) => item.linear)) throw new Error("This EPUB has nothing to read.");
       const nav = Array.from(manifest.values()).find((item) => item.properties.includes("nav"));
       const ncx = spineElement && manifest.get(spineElement.getAttribute("toc"));
       try {
@@ -249,7 +363,7 @@
       } catch (error) {
         this.toc = [];
       }
-      return { toc: this.toc, spine: this.spine.map((s) => s.path), direction: this.direction };
+      return { toc: this.toc, spine: this.spine.filter((s) => s.linear).map((s) => s.path), direction: this.direction };
     }
 
     navToc(doc, path) {
@@ -382,7 +496,10 @@
         this.index = target;
         this.item = item;
         this.active = null;
+        await this.svgImages(doc);
         this.applySettings(false);
+        // Right-to-left text lays its columns out right to left: pages go leftwards.
+        this.rtl = doc.defaultView.getComputedStyle(doc.body).direction === "rtl";
         this.listen(doc);
         await this.settled(doc);
         this.paintHighlights();
@@ -394,6 +511,27 @@
       else if (where.progression !== undefined) this.toProgression(where.progression);
       else this.toPage(0);
       this.report();
+    }
+
+    // SVG images, from cleaned copies (cleanSvg) as blob: URLs.
+    async svgImages(doc) {
+      for (const element of Array.from(doc.querySelectorAll("[data-eb-svg]"))) {
+        const url = await this.svgUrl(element.getAttribute("data-eb-svg"));
+        if (!url) continue;
+        if (element.localName === "img") element.setAttribute("src", url);
+        else element.setAttribute("href", url);
+      }
+    }
+
+    svgUrl(path) {
+      this.svgs = this.svgs || new Map();
+      if (!this.svgs.has(path)) {
+        this.svgs.set(path, this.fetchText(path).then((text) => {
+          const clean = cleanSvg(text);
+          return clean === null ? null : URL.createObjectURL(new Blob([clean], { type: "image/svg+xml" }));
+        }).catch(() => null));
+      }
+      return this.svgs.get(path);
     }
 
     // Wait (briefly) for fonts and images, which change the layout.
@@ -418,7 +556,7 @@
         const dy = t.clientY - start.y;
         start = null;
         if (this.settings.flow === "paginated" && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-          if (dx < 0) this.next();
+          if ((dx < 0) !== !!this.rtl) this.next();
           else this.prev();
         }
       }, { passive: true });
@@ -435,7 +573,11 @@
         if (path === null) {
           if (/^https?:/i.test(href)) this.onLink(href);
         } else {
-          this.goTo({ type: "epub", href: path || this.item.path, fragment: core.fragmentOf(href) });
+          const target = path || this.item.path;
+          const index = this.spineIndexOf(target);
+          if (index < 0) return; // not in this book: nowhere to go
+          if (this.item.linear && !this.spine[index].linear) this.returnTo = this.locator;
+          this.goTo({ type: "epub", href: target, fragment: core.fragmentOf(href) });
         }
         return;
       }
@@ -460,8 +602,10 @@
       // Otherwise the sides of the page turn it.
       if (this.settings.flow === "paginated") {
         const x = event.clientX / this.width;
-        if (x < 0.25) this.prev();
-        else if (x > 0.75) this.next();
+        const forward = this.rtl ? x < 0.25 : x > 0.75;
+        const back = this.rtl ? x > 0.75 : x < 0.25;
+        if (forward) this.next();
+        else if (back) this.prev();
       }
     }
 
@@ -533,7 +677,15 @@
         return;
       }
       this.page = core.clamp(page, 0, this.pages - 1);
-      this.scroller.scrollLeft = this.page * this.width;
+      // In right-to-left text scrollLeft runs from 0 down to negative values.
+      this.scroller.scrollLeft = (this.rtl ? -1 : 1) * this.page * this.width;
+    }
+
+    // The page a box (from getBoundingClientRect, on the current page's view) falls on.
+    pageOfRect(rect) {
+      const current = Math.round(Math.abs(this.scroller.scrollLeft) / this.width);
+      const shift = Math.floor((rect.left + 1) / this.width);
+      return this.rtl ? current - shift : current + shift;
     }
 
     toProgression(progression) {
@@ -549,7 +701,7 @@
       if (!element) return this.toPage(0);
       const rect = element.getBoundingClientRect();
       if (this.settings.flow === "paginated") {
-        this.toPage(Math.floor((rect.left + this.scroller.scrollLeft + 1) / this.width));
+        this.toPage(this.pageOfRect(rect));
       } else {
         this.scroller.scrollTop += rect.top - this.height * 0.3;
       }
@@ -561,7 +713,7 @@
       const rects = range.getClientRects();
       const rect = rects.length ? rects[0] : range.getBoundingClientRect();
       if (this.settings.flow === "paginated") {
-        this.toPage(Math.floor((rect.left + this.scroller.scrollLeft + 1) / this.width));
+        this.toPage(this.pageOfRect(rect));
       } else {
         this.scroller.scrollTop += rect.top - 24;
       }
@@ -600,7 +752,8 @@
         range.setStart(node, mid);
         range.setEnd(node, mid + 1);
         const rect = range.getBoundingClientRect();
-        const here = paginated ? rect.left >= -1 : rect.bottom > 0;
+        // On this page or a later one: to the right of its start, or to the left in RTL.
+        const here = paginated ? (this.rtl ? rect.left < this.width - 1 : rect.left >= -1) : rect.bottom > 0;
         if (here) high = mid;
         else low = mid + 1;
       }
@@ -619,12 +772,13 @@
       if (this.index < 0) return null;
       const pages = this.settings.flow === "paginated" ? this.pages : 1000;
       const page = this.settings.flow === "paginated" ? this.page : Math.round(this.progression() * pages);
+      const place = linearPosition(this.spine, this.index);
       return core.epubLocator({
         href: this.item.path,
         page,
         pages,
-        spineIndex: this.index,
-        spineLength: this.spine.length,
+        spineIndex: place.index,
+        spineLength: place.length,
         char: this.charAtView(),
       });
     }
@@ -647,6 +801,8 @@
       this.onRelocate({
         locator,
         percent: locator.total_progression,
+        // A footnote or other non-linear item: shown, but not where the reader "is".
+        transient: !this.item.linear,
         label: this.tocLabel(),
         page: this.settings.flow === "paginated" ? this.page + 1 : null,
         pages: this.settings.flow === "paginated" ? this.pages : null,
@@ -655,19 +811,32 @@
 
     // -- moving ------------------------------------------------------------------------------
 
+    // Leaving the end (or start) of an item: back to where a link came from, for a non-linear
+    // item, else the next (or previous) linear one.
+    async leave(step) {
+      if (!this.item.linear && this.returnTo) {
+        const back = this.returnTo;
+        this.returnTo = null;
+        return this.goTo(back);
+      }
+      const target = linearNeighbour(this.spine, this.index, step);
+      if (target < 0) return null;
+      return this.display(target, step > 0 ? { page: 0 } : this.settings.flow === "paginated" ? { page: "last" } : { progression: 1 });
+    }
+
     async next() {
       if (this.settings.flow === "paginated") {
         if (this.page + 1 < this.pages) {
           this.toPage(this.page + 1);
           this.report();
-        } else if (this.index + 1 < this.spine.length) {
-          await this.display(this.index + 1, { page: 0 });
+        } else {
+          await this.leave(1);
         }
         return;
       }
       const s = this.scroller;
       if (s.scrollTop + s.clientHeight >= s.scrollHeight - 2) {
-        if (this.index + 1 < this.spine.length) await this.display(this.index + 1, {});
+        await this.leave(1);
       } else {
         s.scrollTop += s.clientHeight * 0.9;
         this.report();
@@ -679,14 +848,14 @@
         if (this.page > 0) {
           this.toPage(this.page - 1);
           this.report();
-        } else if (this.index > 0) {
-          await this.display(this.index - 1, { page: "last" });
+        } else {
+          await this.leave(-1);
         }
         return;
       }
       const s = this.scroller;
       if (s.scrollTop <= 0) {
-        if (this.index > 0) await this.display(this.index - 1, { progression: 1 });
+        await this.leave(-1);
       } else {
         s.scrollTop -= s.clientHeight * 0.9;
         this.report();
@@ -697,13 +866,17 @@
       return this.spine.findIndex((item) => item.path === href);
     }
 
+    // Go to a locator. One naming an entry this book doesn't have goes nowhere (and so saves
+    // nothing); one without an href goes by its total_progression.
     async goTo(locator) {
-      if (!locator) return this.display(0, {});
-      let index = this.spineIndexOf(locator.href);
-      if (index < 0 && typeof locator.total_progression === "number") {
-        index = Math.min(this.spine.length - 1, Math.floor(locator.total_progression * this.spine.length));
+      if (!locator) return this.display(Math.max(0, linearNeighbour(this.spine, -1, 1)), {});
+      let index = locator.href ? this.spineIndexOf(locator.href) : -1;
+      if (index < 0) {
+        if (locator.href || typeof locator.total_progression !== "number") return null;
+        const found = linearAt(this.spine, locator.total_progression);
+        return this.display(found.index, { progression: found.progression });
       }
-      return this.display(Math.max(0, index), {
+      return this.display(index, {
         char: locator.char,
         fragment: locator.fragment,
         progression: locator.progression,
@@ -711,9 +884,8 @@
     }
 
     async goToPercent(percent) {
-      const at = core.clamp(percent, 0, 1) * this.spine.length;
-      const index = Math.min(this.spine.length - 1, Math.floor(at));
-      return this.display(index, { progression: at - index });
+      const found = linearAt(this.spine, percent);
+      return this.display(found.index, { progression: found.progression });
     }
 
     // -- read-along and highlights ----------------------------------------------------------
@@ -832,9 +1004,9 @@
           const before = text.slice(Math.max(0, at - 40), at).replace(/\s+/g, " ");
           const after = text.slice(at + needle.length, at + needle.length + 60).replace(/\s+/g, " ");
           results.push({
-            label: this.toc.find((t) => t.href === this.spine[i].path)?.title || `Section ${i + 1}`,
+            label: this.toc.find((t) => t.href === this.spine[i].path)?.title || `Section ${linearPosition(this.spine, i).index + 1}`,
             snippet: `…${before}${text.slice(at, at + needle.length)}${after}…`,
-            locator: { type: "epub", href: this.spine[i].path, char: at, total_progression: i / this.spine.length },
+            locator: { type: "epub", href: this.spine[i].path, char: at, total_progression: linearPosition(this.spine, i).index / linearPosition(this.spine, i).length },
           });
         }
       }
@@ -842,5 +1014,8 @@
     }
   }
 
-  root.EchoBookEpub = { EpubView, SANDBOX, CONTENT_CSP, sanitize, rewriteCss, unsafeUrl };
+  root.EchoBookEpub = {
+    EpubView, SANDBOX, CONTENT_CSP, sanitize, rewriteCss, unsafeUrl,
+    buildSpine, linearNeighbour, linearPosition, linearAt, svgTarget, cleanSvg, unescapeCss,
+  };
 })(typeof window !== "undefined" ? window : globalThis);

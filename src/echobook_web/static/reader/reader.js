@@ -48,6 +48,7 @@
       method: "PUT",
       credentials: "same-origin",
       keepalive: !!options.keepalive,
+      signal: options.signal,
       headers: { "Content-Type": "application/json", "X-EchoBook-Reader": "1" },
       body: JSON.stringify(body),
     });
@@ -234,6 +235,7 @@
         return { file_id: heard.file_id, locator: heard, percent: heard.total_progression, extra };
       }
       if (this.view) {
+        if (this.view.item && this.view.item.linear === false) return null; // a footnote: not a place
         const locator = this.view.locator;
         return locator ? { file_id: this.viewFile, locator, percent: locator.total_progression, extra } : null;
       }
@@ -243,6 +245,8 @@
     moved(position) {
       if (this.location) this.location.textContent = position.label || (position.page ? `Page ${position.page} of ${position.pages}` : `${Math.round((position.percent || 0) * 100)}%`);
       emit("eb-position", { label: position.label || "", percent: position.percent || 0, page: position.page, pages: position.pages });
+      // A footnote or other place off the reading order is never saved as where the reader is.
+      if (position.transient) return;
       if (!this.resuming && !(this.player && this.player.playing)) {
         this.activity = "read";
         this.saver.update(this.current());
@@ -265,9 +269,7 @@
 
     lifecycle() {
       const away = () => {
-        const position = this.current();
-        if (position) this.saver.update(position);
-        this.saver.flush({ keepalive: true });
+        this.saver.leave(this.current());
       };
       root.addEventListener("pagehide", away);
       document.addEventListener("visibilitychange", () => {
@@ -315,7 +317,7 @@
         if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
         if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ""))) return;
         if (target && target.closest && target.closest('[role="dialog"], .q-menu')) return;
-        const rtl = this.config.view && this.config.view.kind === "comic" && this.settings.rtl;
+        const rtl = this.view && (this.config.view.kind === "comic" ? this.settings.rtl : !!this.view.rtl);
         const forward = () => this.view && this.view.next();
         const back = () => this.view && this.view.prev();
         const actions = {
@@ -402,6 +404,7 @@
 
   let reader = null;
   root.EchoBookReader = {
+    Reader, // for tests
     async start(config) {
       if (reader && reader.bookId === config.book_id) return true; // a reconnect: carry on
       reader = new Reader(config);
