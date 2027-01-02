@@ -62,14 +62,6 @@ body { background: var(--eb-bg); color: var(--eb-on-surface); overflow-wrap: any
 a { color: var(--eb-primary); }
 .eb-muted { color: var(--eb-on-surface-variant); }
 
-/* Filled accent colours: dark text on the light tones of the dark theme. */
-.body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning).text-white,
-.body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning) .text-white {
-  color: var(--eb-on-brand) !important;
-}
-
-/* Focus is always visible, on dark as on light. */
-:focus-visible { outline: 2px solid var(--eb-primary) !important; outline-offset: 2px; }
 .q-field--focused .q-field__control:after { border-color: var(--eb-primary); }
 
 /* Nothing scrolls the page sideways: flex children may shrink, and long words wrap. */
@@ -83,10 +75,8 @@ a { color: var(--eb-primary); }
 .eb-scroll-x { overflow-x: auto; max-width: 100%; }
 
 /* -- shell ---------------------------------------------------------------------------------- */
-.q-header.eb-topbar { background: var(--eb-surface-1) !important; color: var(--eb-on-surface) !important;
-  border-bottom: 1px solid var(--eb-outline); }
 .q-header.eb-topbar { padding: 0; gap: 0; }
-.eb-topbar .q-btn { color: var(--eb-on-surface) !important; }
+
 .eb-topbar .q-toolbar { width: 100%; min-height: 56px; gap: 8px; padding: 0 8px; flex-wrap: nowrap; }
 .eb-brand { font-size: 1.15rem; font-weight: 600; letter-spacing: .01em; white-space: nowrap;
   color: var(--eb-on-surface); text-decoration: none; display: flex; align-items: center; gap: 8px; }
@@ -94,8 +84,9 @@ a { color: var(--eb-primary); }
 .eb-search { flex: 1 1 auto; max-width: 560px; min-width: 0; }
 .eb-search .q-field__control { background: var(--eb-surface-3); border-radius: 24px; }
 .eb-repo-button { max-width: 220px; min-width: 0; flex: 0 1 auto; }
-@media (max-width: 599px) { .eb-repo-button { max-width: 132px; } .q-header.eb-topbar { padding: 0; gap: 0; }
-.eb-topbar .q-btn { color: var(--eb-on-surface) !important; }
+@media (max-width: 599px) { .eb-repo-button { max-width: 132px; } /* -- shell ---------------------------------------------------------------------------------- */
+.q-header.eb-topbar { padding: 0; gap: 0; }
+
 .eb-topbar .q-toolbar { width: 100%; gap: 2px; padding: 0 4px; } }
 .eb-filter-select { flex: 1 1 150px; max-width: 220px; min-width: 0; }
 .eb-repo-button .q-btn__content { flex-wrap: nowrap; }
@@ -175,3 +166,28 @@ body { --card: 160px; }
 .eb-zoom { background: var(--eb-surface-3); border: 1px solid var(--eb-outline); border-radius: 24px;
   padding: 2px 4px; display: flex; align-items: center; gap: 2px; }
 .eb-cover .q-img__content > div { padding: 0; background: none; }
+
+/* Secondary text on a filled colour takes that fill's foreground, not the surface's grey. */
+:is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning, .q-footer) .text-caption {
+  color: inherit; opacity: .85; }
+
+/* The !important overrides of Quasar's own !important utilities (bg-*, text-white, q-header).
+   NiceGUI puts those in the last cascade layer; for !important the first layer wins, and that
+   is "theme". (Plain rules stay outside any layer, where they beat every layer.) */
+@layer theme {
+  /* Filled accent colours: dark text on the light tones of the dark theme. */
+  .body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning).text-white,
+  .body--dark :is(.bg-primary, .bg-secondary, .bg-accent, .bg-positive, .bg-negative, .bg-info, .bg-warning) .text-white {
+    color: var(--eb-on-brand) !important;
+  }
+  /* Focus is always visible, on dark as on light. */
+  :focus-visible { outline: 2px solid var(--eb-primary) !important; outline-offset: 2px; }
+  /* The top bar. */
+  .q-header.eb-topbar { background: var(--eb-surface-1) !important; color: var(--eb-on-surface) !important;
+    border-bottom: 1px solid var(--eb-outline); }
+  .eb-topbar .q-btn { color: var(--eb-on-surface) !important; }
+  /* Bottom bars (the reader's player) sit on a tonal surface, as Material 3 bottom app bars do. */
+  .q-layout .q-footer.q-layout__section--marginal.nicegui-footer { background: var(--eb-surface-3) !important; color: var(--eb-on-surface) !important;
+    border-top: 1px solid var(--eb-outline); }
+  .q-layout .q-footer.nicegui-footer .text-white { color: var(--eb-on-surface) !important; }
+}
