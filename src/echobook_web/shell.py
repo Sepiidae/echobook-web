@@ -46,6 +46,7 @@ MANAGE = [
     ("Storage locations", "dns", "/admin/storage", True),
     ("Catalogs", "travel_explore", "/admin/catalogs", True),
     ("Reading apps (OPDS)", "rss_feed", "/admin/opds", True),
+    ("Text-to-speech", "record_voice_over", "/admin/tts", True),
 ]
 
 

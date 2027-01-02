@@ -10,6 +10,7 @@ from ..api import User
 from ..config import Settings
 from ..shell import Page, attempt, confirm, fetch, icon_button, modal, section, shell
 from .opds import public_origin, reading_apps
+from .speech import voice_preferences
 
 
 def show_recovery_codes(codes: list[str]) -> None:
@@ -227,4 +228,5 @@ def register(settings: Settings) -> None:
                 await devices()
 
             await reading_apps(api, page.me, public_origin(ui.context.client.request))
+            await voice_preferences(api, page.me)
         return None

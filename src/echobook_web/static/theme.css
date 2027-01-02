@@ -224,3 +224,11 @@ body { --card: 160px; }
     border-top: 1px solid var(--eb-outline); }
   .q-layout .q-footer.nicegui-footer .text-white { color: var(--eb-on-surface) !important; }
 }
+
+/* -- audiobooks (pages/speech.py) ------------------------------------------------------------ */
+.eb-form-grid { display: grid; gap: 0 16px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.eb-audiobook { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1024px) { .eb-audiobook { grid-template-columns: minmax(0, 1fr) minmax(0, 360px); }
+  .eb-audiobook-side { position: sticky; top: 72px; } }
+/* A ticked box's check mark in the theme's on-primary colour (dark teal on teal in the dark theme). */
+.q-checkbox__inner--truthy .q-checkbox__svg { color: var(--eb-on-primary); }

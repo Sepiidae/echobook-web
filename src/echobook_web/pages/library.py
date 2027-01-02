@@ -463,6 +463,12 @@ class BookView:
                                 icon="headphones",
                                 on_click=lambda: ui.navigate.to(f"/read/{book.id}?mode=listen"),
                             ).props("outline").mark("listen")
+                        if self.can_edit and any(f.format in ("epub", "pdf") for f in book.files):
+                            ui.button(
+                                "Create audiobook",
+                                icon="record_voice_over",
+                                on_click=lambda: ui.navigate.to(f"/books/{book.id}/audiobook"),
+                            ).props("outline").mark("create-audiobook")
                         if self.can_edit:
                             ui.button("Edit", icon="edit", on_click=self.edit).props(
                                 "outline"

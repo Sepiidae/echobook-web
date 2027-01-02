@@ -24,10 +24,12 @@ import httpx2
 import pytest
 
 from echobook_web.api import EchoBookApi
+from echobook_web.tts import Speech
 
 from . import books
 from .conftest import ADMIN, ADMIN_PASSWORD, Server
 from .test_library import add_book, send, wait_item
+from .test_speech import PROVIDER, spoken_epub
 
 playwright_api = pytest.importorskip("playwright.async_api")
 
@@ -113,6 +115,7 @@ class Seeded:
     book_id: uuid.UUID
     audio_id: uuid.UUID
     item_id: uuid.UUID
+    spoken_id: uuid.UUID | None = None  # a book with chapters to make an audiobook of
 
 
 async def seed(admin: EchoBookApi) -> Seeded:
@@ -165,7 +168,12 @@ async def seed(admin: EchoBookApi) -> Seeded:
             "percent": 0.3,
         },
     )
-    return Seeded(repo.id, book_id, audio_id, item_id)
+    # Audiobooks: a provider (nothing is spoken: the pages only list and estimate).
+    await Speech(admin).create_provider(
+        {**PROVIDER, "name": "A text-to-speech provider with a long name for the card title"}
+    )
+    spoken_id = await add_book(admin, repo.id, [("Spoken.epub", spoken_epub())])
+    return Seeded(repo.id, book_id, audio_id, item_id, spoken_id)
 
 
 def pages(s: Seeded) -> dict[str, str]:
@@ -194,6 +202,8 @@ def pages(s: Seeded) -> dict[str, str]:
         "admin-storage": "/admin/storage",
         "admin-catalogs": "/admin/catalogs",
         "admin-opds": "/admin/opds",
+        "admin-tts": "/admin/tts",
+        "create-audiobook": f"/books/{s.spoken_id}/audiobook",
     }
 
 
