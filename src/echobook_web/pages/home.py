@@ -38,6 +38,8 @@ async def home(page: Page) -> None:
     with toolbar(f"Welcome, {page.me.label}"):
         ui.space()
         ui.label(await _server_status(api)).classes("text-caption").mark("server-status")
+        if repo is not None:
+            zoom_control()
     for draw in SHELVES:
         await draw(api)
     if repo is None:
@@ -77,7 +79,6 @@ async def home(page: Page) -> None:
                     ).mark(f"library-{one.id}")
     else:
         ui.link(f"All of {repo.name}", f"/library/{repo.id}").mark(f"library-{repo.id}")
-    zoom_control()
 
 
 def register(settings: Settings) -> None:
@@ -108,6 +109,8 @@ def register(settings: Settings) -> None:
                 "keydown.enter",
                 lambda: ui.navigate.to(f"/search?q={str(box.value or '').strip()}"),
             )
+            ui.space()
+            zoom_control()
         if repo is None or not text:
             ui.label(
                 "Type what you're looking for." if repo else "There is no library to search yet."
@@ -137,5 +140,4 @@ def register(settings: Settings) -> None:
         with grid("Books found"):
             for book in found.items:
                 book_tile(book)
-        zoom_control()
         return None

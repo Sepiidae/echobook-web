@@ -174,6 +174,7 @@ def register(settings: Settings) -> None:
                 .props('dense no-caps rounded aria-label="Show as"')
                 .mark("layout")
             )
+            zoom_control()
             _overflow_menu(repo)
         with (
             ui.row()
@@ -278,7 +279,6 @@ def register(settings: Settings) -> None:
         order.on_value_change(setter("sort"))
         layout.on_value_change(setter("grid", reset=False))
         await results()
-        zoom_control()
         return None
 
     @ui.page("/library/{repo_id}/authors")

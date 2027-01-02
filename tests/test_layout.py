@@ -216,6 +216,36 @@ async def overflow(page: object) -> dict[str, object]:
     return result
 
 
+async def blank_covers(page: object) -> list[str]:
+    """Covers showing nothing: an image that finished loading without a picture (broken) but is
+    still displayed over the initials."""
+    result: list[str] = await page.evaluate(  # type: ignore[attr-defined]
+        """() => [...document.querySelectorAll('.eb-cover img')]
+          .filter(img => img.complete && img.naturalWidth === 0
+                  && getComputedStyle(img).display !== 'none')
+          .map(img => img.getAttribute('src'))"""
+    )
+    return result
+
+
+async def zoom_overlaps(page: object) -> list[str]:
+    """Clickable things the card-size control covers (it must never cover any)."""
+    result: list[str] = await page.evaluate(  # type: ignore[attr-defined]
+        """() => {
+          const zoom = document.querySelector('.eb-zoom');
+          if (!zoom || zoom.offsetParent === null) return [];
+          const z = zoom.getBoundingClientRect();
+          return [...document.querySelectorAll('a, button, input, [role=button], [tabindex]')]
+            .filter(el => !zoom.contains(el) && !el.contains(zoom) && el.offsetParent !== null)
+            .filter(el => { const r = el.getBoundingClientRect();
+              return r.width > 0 && r.left < z.right && r.right > z.left
+                && r.top < z.bottom && r.bottom > z.top; })
+            .map(el => el.tagName.toLowerCase() + ' ' + (el.textContent || '').trim().slice(0, 30));
+        }"""
+    )
+    return result
+
+
 @pytest.mark.parametrize("size", list(WIDTHS))
 async def test_no_page_scrolls_sideways(
     size: str, web_process: str, admin: EchoBookApi, browser: object
@@ -235,8 +265,40 @@ async def test_no_page_scrolls_sideways(
         measured = await overflow(page)
         if int(measured["scroll"]) > int(measured["client"]):  # type: ignore[call-overload]
             failures[name] = measured
+        if blank := await blank_covers(page):
+            failures[f"{name}: blank covers"] = blank
+        if covered := await zoom_overlaps(page):
+            failures[f"{name}: zoom covers"] = covered
         if shots:
             Path(shots).mkdir(parents=True, exist_ok=True)
             await page.screenshot(path=str(Path(shots) / f"{size}-{name}.png"), full_page=True)
     await context.close()
     assert not failures, f"pages that scroll sideways at {width}px: {failures}"
+
+
+async def test_a_cover_that_fails_shows_the_initials(
+    web_process: str, admin: EchoBookApi, browser: object
+) -> None:
+    """The test books' covers don't decode, and a cover the media proxy refuses (404) is no
+    different: either way the card shows the title's initials, never a blank square."""
+    seeded = await seed(admin)
+    context = await browser.new_context(viewport={"width": 1280, "height": 800})  # type: ignore[attr-defined]
+    await sign_in(context, web_process, "dark")
+    page = await context.new_page()
+    await page.goto(f"{web_process}/library/{seeded.repo_id}")
+    await settle(page)
+    card = page.locator(".eb-card").first
+    image = card.locator(".eb-cover img")
+    await image.evaluate(
+        "img => { img.style.display = ''; img.src = '/media/books/' + "
+        "'00000000-0000-0000-0000-000000000000/cover?size=thumbnail'; }"
+    )
+    await page.wait_for_function(
+        "img => img.complete && getComputedStyle(img).display === 'none'",
+        arg=await image.element_handle(),
+        timeout=10_000,
+    )
+    assert await card.locator(".eb-initials").is_visible()
+    assert (await card.locator(".eb-initials").inner_text()).strip()
+    assert not await blank_covers(page)
+    await context.close()

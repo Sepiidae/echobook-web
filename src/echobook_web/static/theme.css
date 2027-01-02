@@ -109,7 +109,7 @@ a { color: var(--eb-primary); }
 /* The strip under the top bar: a page's title, sort and filter chips, and its menu. */
 .eb-toolbar { width: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   min-height: 48px; padding: 4px 0 8px; border-bottom: 1px solid var(--eb-outline); }
-.eb-toolbar .eb-title { font-size: 1.35rem; font-weight: 600; }
+.eb-toolbar .eb-title { font-size: 1.35rem; font-weight: 600; flex: 1 1 12rem; }
 .eb-chip.q-chip { background: var(--eb-surface-3); color: var(--eb-on-surface); border: 1px solid var(--eb-outline); }
 .eb-chip.q-chip.eb-on { background: var(--eb-primary-container); color: var(--eb-on-primary-container); border-color: transparent; }
 
@@ -126,7 +126,8 @@ body { --card: 160px; }
   background: var(--eb-surface-4); flex: none; }
 .eb-cover.eb-square { aspect-ratio: 1 / 1; }
 .eb-cover.eb-portrait { aspect-ratio: 2 / 3; }
-.eb-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.eb-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  background: var(--eb-surface-4); }  /* opaque: the initials beneath show only if it fails */
 .eb-cover .eb-cover-fill { position: absolute; inset: -12px; background-size: cover; background-position: center;
   filter: blur(14px) brightness(.55); }
 .eb-cover .eb-initials { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

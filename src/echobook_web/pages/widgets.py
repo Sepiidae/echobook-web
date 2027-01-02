@@ -111,34 +111,35 @@ def cover(
     listened: float | None = None,
 ) -> ui.element:
     """A cover in a box of fixed shape (2:3, or square for cards), the image fitted inside it
-    (letterboxed on the theme's surface), or a placeholder with the title's initials (also shown
-    if the image won't load). The image comes from this server's media routes (the browser's
-    session decides what it may see) and loads lazily. `progress` (reading) and `listened` (0 to
-    1) draw thin bars along the bottom."""
+    (letterboxed on the theme's surface), over a placeholder with the title's initials that
+    shows when there is no image or it won't load. The image comes from this server's media
+    routes (the browser's session decides what it may see) and loads lazily. `progress`
+    (reading) and `listened` (0 to 1) draw thin bars along the bottom."""
     box = (
         ui.element("div")
         .classes("eb-cover " + ("eb-square" if square else "eb-portrait"))
         .style(f"width: {width}")
     )
     with box:
+        # The initials are always there, under the image: a cover that is missing, broken or
+        # refused (a 404 from the media proxy) hides itself and leaves them showing.
+        _placeholder(title, labelled=not src)
         if src:
-            image = ui.image(src).props(
-                f'alt="Cover of {_attr(title)}" fit=contain loading=lazy no-spinner'
+            image = ui.element("img").props(
+                f'src="{src}" alt="Cover of {_attr(title)}" loading="lazy" decoding="async"'
             )
-            with image.classes("absolute-full"), image.add_slot("error"):
-                _placeholder(title)
-        else:
-            _placeholder(title)
+            image.on("error", js_handler="(e) => { e.target.style.display = 'none'; }")
         progress_bars(progress, listened)
     return box
 
 
-def _placeholder(title: str) -> None:
-    with (
-        ui.element("div")
-        .classes("eb-initials")
-        .props(f'role="img" aria-label="No cover for {_attr(title)}"')
-    ):
+def _placeholder(title: str, *, labelled: bool = True) -> None:
+    """The initials. Labelled for screen readers only when there is no image (which has its own
+    alt text): otherwise they would hear the cover twice."""
+    label = (
+        f'role="img" aria-label="No cover for {_attr(title)}"' if labelled else 'aria-hidden="true"'
+    )
+    with ui.element("div").classes("eb-initials").props(label):
         ui.label(initials(title)).props('aria-hidden="true"')
 
 

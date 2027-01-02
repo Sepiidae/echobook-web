@@ -175,7 +175,9 @@ def shelf(title: str, key: str) -> Iterator[ui.element]:
 
 
 def zoom_control() -> None:
-    """Card size, minus and plus, bottom right; kept per user. Sets `--card` for the whole page."""
+    """Card size, minus and plus, kept per user; sets `--card` for the whole page. Call it in a
+    page's toolbar strip: docked there it never covers content. Phones don't show it (their
+    grid is two columns whatever the size)."""
     sizes = theme.CARD_SIZES
     state = {"size": theme.card_size()}
     body = ui.query("body")
@@ -191,12 +193,9 @@ def zoom_control() -> None:
         smaller.set_enabled(index > 0)
         bigger.set_enabled(index < len(sizes) - 1)
 
-    # Room at the end of the page, so the control never covers the last row.
-    ui.element("div").style("height: 56px").props('aria-hidden="true"')
     with (
-        ui.page_sticky("bottom-right", 16, 16),
         ui.element("div")
-        .classes("eb-zoom")
+        .classes("eb-zoom gt-xs")
         .props('role="group" aria-label="Card size"')
         .mark("zoom"),
     ):
