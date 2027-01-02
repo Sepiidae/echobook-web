@@ -8,10 +8,17 @@ A browser without a signed-in session gets 401; a book the session's user can't 
 
 - `GET /media/books/{id}/files/{file_id}` streams a book's file, passing `Range`, `If-Range` and
   `If-None-Match` through (so `<audio>` can seek) along with 206, 304 and 416 answers.
+- `GET /media/books/{id}/files/{file_id}/entries/{path}` streams one entry of an EPUB or CBZ (a
+  chapter, stylesheet, image, font or Media Overlay clip) for the reader. Chapters and styles go
+  out as `application/octet-stream` attachments: the reader fetches them as text and shows them
+  in a sandboxed frame that never runs scripts (static/reader/epubview.js); only images, audio
+  and fonts keep their types.
 - `GET /media/books/{id}/cover` and `GET /media/ingest/{id}/cover` stream covers.
 - `GET /media/catalogs/{slug}/cover?src=...&sig=...` streams a public-domain catalog's cover. It
   only ever asks the API's own cover route, which fetches nothing but links it signed itself, so
   this is no open proxy; see `catalog_cover_url`.
+- `GET` and `PUT /reading/books/{id}/progress` read and save the user's place. The browser saves
+  it directly (so it is saved as a page closes); a PUT needs the `X-EchoBook-Reader: 1` header.
 - `GET /transfer/ingest/{id}` says how much of each file has arrived (to resume an upload), and
   `PUT /transfer/ingest/{id}/files/{position}?offset=N` streams one chunk from the browser on to
   the API as it arrives. `POST /transfer/ingest/{id}/complete` finishes the upload once every
@@ -26,6 +33,7 @@ and images are `inline`; and every answer says `nosniff` and forbids being frame
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import uuid
 from collections.abc import AsyncIterator
@@ -38,7 +46,14 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from nicegui import app
 from starlette.background import BackgroundTask
 
-from .api import ApiError, EchoBookApi, MappingTokenStore, SignInRequired, UploadConflict
+from .api import (
+    ApiError,
+    EchoBookApi,
+    MappingTokenStore,
+    ProgressConflict,
+    SignInRequired,
+    UploadConflict,
+)
 from .config import Settings
 
 # The only types passed on as themselves (the server's list). No HTML, no SVG, no scripts.
@@ -62,6 +77,25 @@ SAFE_TYPES = frozenset(
     }
 )
 INLINE_PREFIXES = ("audio/", "image/")
+# Inside EPUBs and comics: fonts keep a font type (for @font-face) as well. Chapters, styles,
+# SVG and scripts don't: they are octet-streams that the reader reads as text.
+FONT_TYPES = {
+    "font/woff": "font/woff",
+    "font/woff2": "font/woff2",
+    "font/ttf": "font/ttf",
+    "font/otf": "font/otf",
+    "application/font-woff": "font/woff",
+    "application/font-woff2": "font/woff2",
+    "application/x-font-woff": "font/woff",
+    "application/x-font-ttf": "font/ttf",
+    "application/x-font-truetype": "font/ttf",
+    "application/x-font-otf": "font/otf",
+    "application/x-font-opentype": "font/otf",
+    "application/vnd.ms-opentype": "font/otf",
+}
+ENTRY_TYPES = frozenset(t for t in SAFE_TYPES if t.startswith(INLINE_PREFIXES))
+READER_HEADER = "x-echobook-reader"  # like UPLOAD_HEADER, for saving progress
+MAX_PROGRESS_BYTES = 16_384
 # Headers of the API's answer worth passing on; the rest (cookies, CSP, type) are set here.
 PASSED_ON = ("content-length", "content-range", "accept-ranges", "etag", "last-modified")
 # Headers of the browser's request worth passing on.
@@ -78,6 +112,27 @@ _CATALOG_COVER = re.compile(r"/api/v1/catalogs/([a-z0-9][a-z0-9-]{0,39})/cover\?
 def safe_type(media_type: str) -> str:
     cleaned = media_type.strip().lower()
     return cleaned if cleaned in SAFE_TYPES else "application/octet-stream"
+
+
+def entry_type(media_type: str) -> str:
+    """The type an EPUB or CBZ entry is sent as: images and audio as themselves, fonts as font
+    types, everything else (XHTML, CSS, SVG, scripts) as an octet-stream."""
+    cleaned = media_type.split(";", 1)[0].strip().lower()
+    if media_type.strip().lower() in ENTRY_TYPES:
+        return media_type.strip().lower()
+    if cleaned in ENTRY_TYPES:
+        return cleaned
+    return FONT_TYPES.get(cleaned, "application/octet-stream")
+
+
+def entry_path(path: str) -> str | None:
+    """An entry name inside an archive, URL-quoted for the API; None if it could leave it."""
+    if not path or len(path) > 1024 or path.startswith("/") or "\\" in path or "\x00" in path:
+        return None
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    return quote(path, safe="/")
 
 
 def filename_of(disposition: str | None) -> str:
@@ -156,7 +211,7 @@ async def proxy(
     request: Request,
     path: str,
     *,
-    kind: Literal["file", "cover"],
+    kind: Literal["file", "cover", "entry"],
     attachment: bool = False,
 ) -> Response:
     """Stream the API's answer for `path` to the browser, with safe headers. `api` is closed once
@@ -183,7 +238,8 @@ async def proxy(
         await stack.aclose()
         return _error(status, detail)
 
-    media_type = safe_type(upstream.headers.get("content-type", ""))
+    upstream_type = upstream.headers.get("content-type", "")
+    media_type = entry_type(upstream_type) if kind == "entry" else safe_type(upstream_type)
     headers = safety_headers()
     for name in PASSED_ON:
         if name in upstream.headers:
@@ -191,7 +247,7 @@ async def proxy(
     headers["Cache-Control"] = upstream.headers.get("cache-control", "private, no-cache")
     if "private" not in headers["Cache-Control"]:
         headers["Cache-Control"] = "private, no-cache"
-    if kind == "file":
+    if kind in ("file", "entry"):
         headers["Content-Disposition"] = disposition(
             filename_of(upstream.headers.get("content-disposition")),
             media_type,
@@ -235,6 +291,71 @@ def register(settings: Settings) -> None:
             return api
         path = f"/books/{book_id}/files/{file_id}"
         return await proxy(api, request, path, kind="file", attachment=download)
+
+    @app.get("/media/books/{book_id}/files/{file_id}/entries/{path:path}", include_in_schema=False)
+    async def book_entry(
+        book_id: uuid.UUID, file_id: uuid.UUID, path: str, request: Request
+    ) -> Response:
+        """One entry of an EPUB or CBZ, for the reader."""
+        quoted = entry_path(path)
+        if quoted is None:
+            return _error(400, "not an entry in the book")
+        api = signed_in(request)
+        if isinstance(api, Response):
+            return api
+        upstream = f"/books/{book_id}/files/{file_id}/entries/{quoted}"
+        return await proxy(api, request, upstream, kind="entry")
+
+    @app.get("/reading/books/{book_id}/progress", include_in_schema=False)
+    async def read_progress(book_id: uuid.UUID, request: Request) -> Response:
+        api = signed_in(request)
+        if isinstance(api, Response):
+            return api
+        async with api:
+            try:
+                found = await api.progress(book_id)
+            except ApiError as exc:
+                return _api_error(exc)
+        body = None if found is None else found.model_dump(mode="json")
+        return JSONResponse(body, headers={**safety_headers(), "Cache-Control": "no-store"})
+
+    @app.put("/reading/books/{book_id}/progress", include_in_schema=False)
+    async def save_progress(book_id: uuid.UUID, request: Request) -> Response:
+        """Save the user's place. 409 (with the saved place in `current`) when another device
+        saved after the one this page last saw."""
+        if request.headers.get(READER_HEADER) != "1":
+            return _error(403, "progress is saved only by EchoBook's reader")
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_PROGRESS_BYTES:
+            return _error(413, "too big")
+        raw = await request.body()
+        if len(raw) > MAX_PROGRESS_BYTES:
+            return _error(413, "too big")
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return _error(422, "not JSON")
+        if not isinstance(body, dict):
+            return _error(422, "expected an object")
+        api = signed_in(request)
+        if isinstance(api, Response):
+            return api
+        headers = {**safety_headers(), "Cache-Control": "no-store"}
+        async with api:
+            try:
+                saved = await api.save_progress(book_id, body)
+            except ProgressConflict as conflict:
+                return JSONResponse(
+                    {
+                        "detail": conflict.detail,
+                        "current": conflict.current.model_dump(mode="json"),
+                    },
+                    status_code=409,
+                    headers=headers,
+                )
+            except ApiError as exc:
+                return _api_error(exc)
+        return JSONResponse(saved.model_dump(mode="json"), headers=headers)
 
     @app.get("/media/books/{book_id}/cover", include_in_schema=False)
     async def book_cover(

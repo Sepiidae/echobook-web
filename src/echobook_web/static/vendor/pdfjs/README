@@ -1,0 +1,21 @@
+pdf.js 6.5.438 (the pdfjs-dist npm package), Apache-2.0 (LICENSE): https://github.com/mozilla/pdf.js
+Every file here is an unmodified copy from that package; SHA256SUMS lists them all
+(check with: shasum -a 256 -c SHA256SUMS). Served locally; nothing is loaded from a CDN.
+
+build/pdf.min.mjs, build/pdf.worker.min.mjs
+  3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440  pdf.min.mjs
+  1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa  pdf.worker.min.mjs
+cmaps/           CJK character maps (cMapUrl). Adobe, BSD-3-Clause (cmaps/LICENSE).
+standard_fonts/  Foxit base-14 substitutes (standardFontDataUrl). PDFium, BSD-3-Clause (LICENSE_FOXIT).
+                 The package's Liberation*.ttf are left out: they are GPL-2.0 with a font
+                 exception, not a permissive licence; for Helvetica-style text pdf.js then
+                 uses the system sans-serif font.
+wasm/            (wasmUrl) openjpeg.wasm + openjpeg_nowasm_fallback.js (JPEG 2000; OpenJPEG
+                 BSD-2-Clause, Mozilla glue BSD), jbig2.wasm + jbig2_nowasm_fallback.js (PDFium
+                 BSD-3-Clause, Mozilla glue Apache-2.0), qcms_bg.wasm (colour management; qcms
+                 MIT, Mozilla glue MIT). LICENSE_* next to them. quickjs is left out: the viewer
+                 never enables PDF scripting.
+iccs/            CGATS001Compat-v2-micro.icc (iccUrl, CMYK output profile), CC0-1.0 (iccs/LICENSE).
+
+Update: npm pack pdfjs-dist@<version>, copy the same files (no Liberation, no quickjs),
+regenerate SHA256SUMS, and check the new files' licences.

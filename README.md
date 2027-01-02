@@ -28,8 +28,11 @@ are in [echobook/docs/guide](https://github.com/Sepiidae/echobook/tree/main/docs
   existing book".
 - **Library:** books, authors and series per repo, with search, filters, sorting, grid or list
   view, book pages with details and file downloads, and metadata editing.
-- **Listening in the browser:** a simple audiobook player on the book page with tracks and
-  chapters, 30-second skips and speeds from 0.75x to 2x.
+- **Reading and listening in the browser:** EPUB, PDF and comic (CBZ) readers with light, sepia
+  and dark pages, text size and fonts; an audio bar with chapters, speeds, 30-second skips, a
+  sleep timer and lock-screen controls; progress that follows you between devices (with a
+  Continue shelf on Home), bookmarks and highlights, and **read-along** that highlights the
+  passage being spoken. See [Reading in the browser](#reading-in-the-browser).
 - **Repos and sharing:** create repos, choose their folder layout, share them with people or
   groups (read, add and edit, or manage), and turn on DLNA for a repo.
 - **Administration:** users, organizations and groups, storage locations with health checks, and
@@ -41,10 +44,6 @@ are in [echobook/docs/guide](https://github.com/Sepiidae/echobook/tree/main/docs
 
 **Coming soon** (in open pull requests)
 
-- Read and listen in the browser: EPUB, PDF and comic readers with light, sepia and dark pages,
-  text size and fonts, an audio bar with a sleep timer, progress sync, bookmarks and highlights,
-  and **read-along** that highlights the passage being spoken
-  ([#35](https://github.com/Sepiidae/echobook-web/pull/35)).
 - A dark Material 3 theme with a light option, a navigation rail, home shelves and search
   ([#36](https://github.com/Sepiidae/echobook-web/pull/36)).
 
@@ -70,11 +69,26 @@ refresh tokens stay on the web server, in NiceGUI's per-user storage (`NICEGUI_S
 like a password file. `ECHOBOOK_WEB_STORAGE_SECRET` signs the cookie: without it a random secret is
 made at each start and everyone has to sign in again after a restart.
 
+## Reading in the browser
+
+`/read/{book_id}` opens the reader; the book page has Read and Listen and its own player bar. The
+browser side is plain JavaScript in `src/echobook_web/static/reader/` (no build step):
+
+- EPUBs are rendered by a small renderer of our own (`epubview.js`). Each entry comes one at a time
+  through the session-checked `/media/.../entries/` route, is cleaned in an inert DOMParser
+  document, and is shown in an iframe with `sandbox="allow-same-origin"` (never `allow-scripts`)
+  and a CSP that forbids scripts and anything from elsewhere. A book's own code never runs.
+- PDFs use [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), vendored unmodified in
+  `static/vendor/pdfjs/` with its licence: no CDN.
+- Progress is saved by the browser straight to this server's `/reading` route (debounced, and on
+  pause and page hide); a newer place saved by another device is offered, not imposed.
+
 ## Tests
 
-`uv run pytest` starts a real echobook-server (a dev dependency, from its `main` branch) in-process
+`uv run pytest` starts a real echobook-server (a dev dependency, from the branch in `pyproject.toml`) in-process
 on a free port with a temporary data directory, and tests the API client and the pages (NiceGUI's
-simulated browser) against it. `uv lock --upgrade-package echobook-server` picks up a newer server.
+simulated browser) against it. `node --test tests/js/*.test.mjs` tests the browser scripts with
+Node's built-in runner (no packages). `uv lock --upgrade-package echobook-server` picks up a newer server.
 
 ## Release announcements
 

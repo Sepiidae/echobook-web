@@ -1,7 +1,7 @@
 [project]
 name = "echobook-web"
 version = "0.3.0"
-description = "EchoBook web client: uploads, metadata review, repos, sharing and administration"
+description = "EchoBook web client: uploads, metadata review, reading and listening, repos, sharing and administration"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"

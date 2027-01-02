@@ -10,6 +10,7 @@ from . import media, theme
 from .config import Settings
 from .pages import account, auth, discover, home, orgs, repos, review, storage, upload, users
 from .pages import library as library_pages
+from .pages import reader as reader_pages
 from .pages.jobs import register as register_jobs
 from .shell import Page, shell
 
@@ -39,8 +40,12 @@ def register(settings: Settings) -> None:
     media.register(settings)
     for module in (upload, review, library_pages, discover):
         module.register(settings)
+    # Reading and listening (M3).
+    reader_pages.register(settings)
 
-    # Home and search (the shelves).
+    # Home and search (the shelves); Continue goes first.
+    if reader_pages.continue_section not in home.SHELVES:
+        home.SHELVES.insert(0, reader_pages.continue_section)
     home.register(settings)
 
     pages = {
