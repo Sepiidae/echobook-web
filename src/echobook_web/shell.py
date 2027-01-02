@@ -32,6 +32,7 @@ RAIL = [
     ("authors", "Authors", "person", False),
     ("discover", "Discover", "explore", False),
     ("upload", "Upload", "upload", False),
+    ("import", "Import", "move_to_inbox", False),
     ("review", "Review", "fact_check", False),
     ("jobs", "Jobs", "work_history", False),
     ("admin", "Admin", "admin_panel_settings", True),
@@ -233,6 +234,7 @@ def rail_target(key: str, repo: Repo | None) -> str:
         "authors": f"{library}/authors" if repo else library,
         "discover": "/discover",
         "upload": "/upload",
+        "import": "/import",
         "review": "/review",
         "jobs": "/jobs",
         "admin": "/admin/users",
@@ -249,7 +251,7 @@ def rail_key(path: str) -> str | None:
         return "authors" if path.endswith("/authors") else "library"
     if path.startswith(("/books/", "/search", "/read/")):
         return "library"
-    for key in ("discover", "upload", "review", "jobs", "admin"):
+    for key in ("discover", "upload", "import", "review", "jobs", "admin"):
         if path == f"/{key}" or path.startswith(f"/{key}/"):
             return key
     return None

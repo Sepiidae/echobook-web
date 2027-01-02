@@ -22,6 +22,7 @@ from .pages import (
     upload,
     users,
 )
+from .pages import imports as import_pages
 from .pages import library as library_pages
 from .pages import reader as reader_pages
 from .pages.jobs import register as register_jobs
@@ -53,6 +54,8 @@ def register(settings: Settings) -> None:
     media.register(settings)
     for module in (upload, review, library_pages, discover, opds, speech):
         module.register(settings)
+    # Importing from other library servers.
+    import_pages.register(settings)
     # Reading and listening (M3).
     reader_pages.register(settings)
 

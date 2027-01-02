@@ -22,8 +22,10 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from echobook_web.api import EchoBookApi
+from echobook_web.importing import ImportsApi
 from echobook_web.tts import Speech
 
 from . import books
@@ -115,6 +117,7 @@ class Seeded:
     book_id: uuid.UUID
     audio_id: uuid.UUID
     item_id: uuid.UUID
+    import_id: uuid.UUID
     spoken_id: uuid.UUID | None = None  # a book with chapters to make an audiobook of
 
 
@@ -173,7 +176,15 @@ async def seed(admin: EchoBookApi) -> Seeded:
         {**PROVIDER, "name": "A text-to-speech provider with a long name for the card title"}
     )
     spoken_id = await add_book(admin, repo.id, [("Spoken.epub", spoken_epub())])
-    return Seeded(repo.id, book_id, audio_id, item_id, spoken_id)
+    # An import connection (never synced: the source isn't there).
+    connection = await ImportsApi(admin).create(
+        "Audiobookshelf in the living room, with a long name",
+        "audiobookshelf",
+        repo.id,
+        {"url": "http://abs.example"},
+        {"token": SecretStr("layout-test-token")},
+    )
+    return Seeded(repo.id, book_id, audio_id, item_id, import_id=connection.id, spoken_id=spoken_id)
 
 
 def pages(s: Seeded) -> dict[str, str]:
@@ -204,6 +215,11 @@ def pages(s: Seeded) -> dict[str, str]:
         "admin-opds": "/admin/opds",
         "admin-tts": "/admin/tts",
         "create-audiobook": f"/books/{s.spoken_id}/audiobook",
+        "import": "/import",
+        "import-new": "/import/new",
+        "import-connection": f"/import/{s.import_id}",
+        "import-records": f"/import/{s.import_id}?tab=records",
+        "import-edit": f"/import/{s.import_id}/edit",
     }
 
 
